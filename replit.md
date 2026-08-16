@@ -1,6 +1,6 @@
-# [Project name]
+# Bhasha AI
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Bhasha AI is a mobile-friendly multilingual translation workspace for carrying short messages and everyday writing between languages.
 
 ## Run & Operate
 
@@ -22,23 +22,34 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/bhasha-ai` — the main React + Vite translation experience
+- `artifacts/api-server` — Express API, including language discovery and translation requests
+- `lib/api-spec/openapi.yaml` — source of truth for API contracts and generated hooks
+- `lib/api-client-react` — generated React Query client used by the web app
+- `artifacts/bhasha-ai/src/index.css` — Bhasha visual theme and responsive layout utilities
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- Translation requests run server-side so the provider credential never reaches the browser.
+- The UI keeps recent translations in session memory for a quick, private retry workflow.
+- Language metadata is served by the API so the client can stay typed and provider-independent.
+- RTL metadata is applied to the translation input and output areas for Arabic and Urdu.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Translate text between eleven supported languages.
+- Swap source and target languages, preserve formatting, copy results, and retry failed requests.
+- Surface loading, empty, provider-error, and recent-translation states without losing the current draft.
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+ - Keep the interface clean, mobile-friendly, and focused on useful everyday translation.
+ - Preserve existing working features when extending the project.
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Translation requires an OpenAI API key with available credits; the API returns an actionable 502 when the provider cannot serve a request.
+- After changing `lib/api-spec/openapi.yaml`, run the API codegen command before using updated generated hooks.
 
 ## Pointers
 
