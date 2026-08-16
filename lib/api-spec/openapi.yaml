@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: translations
+    description: Multilingual translation operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /translations/languages:
+    get:
+      operationId: listTranslationLanguages
+      tags: [translations]
+      summary: List supported translation languages
+      description: Returns the languages available in the translation interface
+      responses:
+        "200":
+          description: Supported languages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TranslationLanguage"
+  /translations:
+    post:
+      operationId: translateText
+      tags: [translations]
+      summary: Translate text between languages
+      description: Translates a text passage while preserving the user's intended meaning and formatting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TranslationInput"
+      responses:
+        "200":
+          description: Translated text
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TranslationResult"
+        "400":
+          description: Invalid translation request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Translation provider unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +81,67 @@ components:
           type: string
       required:
         - status
+    TranslationLanguage:
+      type: object
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        nativeName:
+          type: string
+        direction:
+          type: string
+          enum: [ltr, rtl]
+      required:
+        - code
+        - name
+        - nativeName
+        - direction
+    TranslationInput:
+      type: object
+      properties:
+        sourceLanguage:
+          type: string
+          minLength: 1
+        targetLanguage:
+          type: string
+          minLength: 1
+        text:
+          type: string
+          minLength: 1
+          maxLength: 12000
+        preserveFormatting:
+          type: boolean
+          default: true
+      required:
+        - sourceLanguage
+        - targetLanguage
+        - text
+    TranslationResult:
+      type: object
+      properties:
+        translatedText:
+          type: string
+        sourceLanguage:
+          type: string
+        targetLanguage:
+          type: string
+        characterCount:
+          type: number
+        model:
+          type: string
+      required:
+        - translatedText
+        - sourceLanguage
+        - targetLanguage
+        - characterCount
+        - model
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
 

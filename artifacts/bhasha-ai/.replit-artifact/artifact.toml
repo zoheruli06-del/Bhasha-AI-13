@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Bhasha AI"
+description = "A mobile-friendly multilingual translation app for translating text between languages with clear, fast, and accessible controls."
+version = "1.0.0"
+id = "artifacts/bhasha-ai"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19204
+
+[services.development]
+run = "pnpm --filter @workspace/bhasha-ai run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/bhasha-ai", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/bhasha-ai/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19204"
+BASE_PATH = "/"
