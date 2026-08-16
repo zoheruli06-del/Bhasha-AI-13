@@ -1,4 +1,3 @@
-import OpenAI from "openai";
 import { Router, type IRouter } from "express";
 import {
   ListTranslationLanguagesResponse,
@@ -7,6 +6,10 @@ import {
 } from "@workspace/api-zod";
 
 const router: IRouter = Router();
+const translationApiUrl =
+  process.env.TRANSLATION_API_URL ??
+  "https://api.mymemory.translated.net/get";
+const translationModel = "MyMemory free";
 
 const supportedLanguages = [
   { code: "en", name: "English", nativeName: "English", direction: "ltr" },
@@ -59,39 +62,44 @@ router.post("/translations", async (req, res): Promise<void> => {
     return;
   }
 
-  if (!process.env.OPENAI_API_KEY) {
-    req.log.error("OPENAI_API_KEY is not configured");
-    res.status(502).json({ error: "Translation service is not configured." });
-    return;
-  }
-
   try {
-    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    const formattingInstruction = preserveFormatting
-      ? "Preserve line breaks, spacing, punctuation, and list structure where possible."
-      : "Return natural prose without needing to preserve the original line breaks.";
-    const response = await openai.chat.completions.create({
-      model: "gpt-5-mini",
-      max_completion_tokens: 2000,
-      messages: [
-        {
-          role: "system",
-          content: [
-            "You are Bhasha AI, a careful multilingual translator.",
-            `Translate from ${source.name} (${source.nativeName}) to ${target.name} (${target.nativeName}).`,
-            "Translate only the user's text. Do not add explanations, quotation marks, or a preamble.",
-            "Preserve meaning, tone, names, numbers, and intentional punctuation.",
-            formattingInstruction,
-          ].join(" "),
-        },
-        { role: "user", content: text },
-      ],
+    const searchParams = new URLSearchParams({
+      q: text,
+      langpair: `${sourceLanguage}|${targetLanguage}`,
+    });
+    const response = await fetch(`${translationApiUrl}?${searchParams}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(20_000),
     });
 
-    const translatedText = response.choices[0]?.message?.content?.trim();
+    if (!response.ok) {
+      req.log.warn(
+        { providerStatus: response.status },
+        "Free translation provider returned an error",
+      );
+      res.status(502).json({
+        error: "The free translation service is unavailable right now. Please try again.",
+      });
+      return;
+    }
+
+    const payload: unknown = await response.json();
+    const translatedText =
+      typeof payload === "object" &&
+      payload !== null &&
+      "responseData" in payload &&
+      typeof payload.responseData === "object" &&
+      payload.responseData !== null &&
+      "translatedText" in payload.responseData &&
+      typeof payload.responseData.translatedText === "string"
+        ? payload.responseData.translatedText.trim()
+        : "";
+
     if (!translatedText) {
-      req.log.error("Translation provider returned an empty response");
-      res.status(502).json({ error: "The translation service returned no text." });
+      req.log.warn("Free translation provider returned an empty response");
+      res.status(502).json({
+        error: "The free translation service returned no text. Please try again.",
+      });
       return;
     }
 
@@ -101,25 +109,14 @@ router.post("/translations", async (req, res): Promise<void> => {
         sourceLanguage,
         targetLanguage,
         characterCount: translatedText.length,
-        model: response.model,
+        model: translationModel,
       }),
     );
   } catch (error) {
-    req.log.error({ err: error }, "Translation provider request failed");
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "status" in error &&
-      error.status === 429
-    ) {
-      res.status(502).json({
-        error:
-          "The connected translation provider has no remaining credits. Add credits and try again.",
-      });
-      return;
-    }
+    req.log.error({ err: error }, "Free translation provider request failed");
     res.status(502).json({
-      error: "The translation service is unavailable right now. Please try again.",
+      error:
+        "The free translation service is unavailable right now. Please try again.",
     });
   }
 });

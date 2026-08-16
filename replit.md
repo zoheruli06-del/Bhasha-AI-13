@@ -48,7 +48,7 @@ Bhasha AI is a mobile-friendly multilingual translation workspace for carrying s
 
 ## Gotchas
 
-- Translation requires an OpenAI API key with available credits; the API returns an actionable 502 when the provider cannot serve a request.
+- Translation uses the no-key MyMemory free translation service; the API returns an actionable 502 when the public provider cannot serve a request.
 - After changing `lib/api-spec/openapi.yaml`, run the API codegen command before using updated generated hooks.
 
 ## Pointers
