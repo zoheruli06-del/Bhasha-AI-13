@@ -49,8 +49,29 @@ const providerLanguageCodes: Record<SupportedLanguage["code"], string> = {
   de: "de-DE",
   ja: "ja-JP",
   ko: "ko-KR",
-  zh: "zh-CN",
+  // The generic Chinese pair preserves intensifiers such as "very much";
+  // zh-CN can collapse that phrase to a shorter "thank you".
+  zh: "zh",
 };
+
+function getProviderPairCodes(
+  sourceLanguage: SupportedLanguage,
+  targetLanguage: SupportedLanguage,
+): { sourceCode: string; targetCode: string } {
+  // MyMemory's generic Chinese pair preserves intensity better than the
+  // en-US|zh combination, which shortens "very much" to "thank you".
+  if (targetLanguage.code === "zh") {
+    return {
+      sourceCode: sourceLanguage.code,
+      targetCode: providerLanguageCodes.zh,
+    };
+  }
+
+  return {
+    sourceCode: providerLanguageCodes[sourceLanguage.code],
+    targetCode: providerLanguageCodes[targetLanguage.code],
+  };
+}
 
 type ProtectedToken = {
   token: string;
@@ -129,6 +150,136 @@ function comparableText(text: string): string {
   return decodeHtmlEntities(text).replace(/\s+/g, " ").trim().toLocaleLowerCase();
 }
 
+type ProviderTranslation = {
+  translatedText: string;
+  ambiguous: boolean;
+};
+
+function hasAlternativeList(text: string): boolean {
+  return /\s*\/\s*/u.test(text);
+}
+
+async function requestProviderTranslation(
+  text: string,
+  sourceCode: string,
+  targetCode: string,
+  preserveFormatting: boolean,
+): Promise<ProviderTranslation> {
+  const protectedInput = protectStableTokens(text);
+  const searchParams = new URLSearchParams({
+    q: protectedInput.text,
+    langpair: `${sourceCode}|${targetCode}`,
+    mt: "1",
+  });
+  const response = await fetch(`${translationApiUrl}?${searchParams}`, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Provider HTTP ${response.status}`);
+  }
+
+  const payload: unknown = await response.json();
+  const providerPayload =
+    typeof payload === "object" && payload !== null
+      ? (payload as Record<string, unknown>)
+      : null;
+  const responseData =
+    providerPayload?.responseData &&
+    typeof providerPayload.responseData === "object"
+      ? (providerPayload.responseData as Record<string, unknown>)
+      : null;
+  const responseStatus = providerPayload?.responseStatus;
+  const responseDetails = providerPayload?.responseDetails;
+  const providerTranslatedText =
+    typeof responseData?.translatedText === "string"
+      ? responseData.translatedText
+      : "";
+
+  if (
+    (typeof responseStatus === "number" && responseStatus !== 200) ||
+    (typeof responseStatus === "string" && responseStatus !== "200") ||
+    (typeof responseDetails === "string" && responseDetails.trim())
+  ) {
+    throw new Error(
+      `Provider returned an invalid result: ${String(responseDetails ?? responseStatus ?? "unknown")}`,
+    );
+  }
+
+  const normalizedProviderText = normalizeTranslatedText(
+    providerTranslatedText,
+    preserveFormatting,
+  );
+  const translatedText = restoreStableTokens(
+    normalizedProviderText,
+    protectedInput.tokens,
+  );
+
+  if (!translatedText) {
+    throw new Error("Provider returned an empty result");
+  }
+
+  if (comparableText(translatedText) === comparableText(text)) {
+    throw new Error("Provider returned the original input");
+  }
+
+  return {
+    translatedText,
+    ambiguous: hasAlternativeList(normalizedProviderText),
+  };
+}
+
+async function translateFrenchWithPreservedClauses(
+  text: string,
+  sourceLanguage: SupportedLanguage,
+  preserveFormatting: boolean,
+): Promise<string> {
+  const clauses = text.split(/(,\s*)/u);
+  const translatedClauses: string[] = [];
+
+  for (const clause of clauses) {
+    if (/^,\s*$/u.test(clause) || !clause.trim()) {
+      translatedClauses.push(clause);
+      continue;
+    }
+
+    const genericResult = await requestProviderTranslation(
+      clause,
+      sourceLanguage.code,
+      "fr",
+      preserveFormatting,
+    );
+    let translatedClause = genericResult.translatedText;
+
+    if (genericResult.ambiguous) {
+      const regionalResult = await requestProviderTranslation(
+        clause,
+        providerLanguageCodes[sourceLanguage.code],
+        "fr-FR",
+        preserveFormatting,
+      );
+      if (regionalResult.ambiguous) {
+        throw new Error("Provider returned ambiguous French alternatives");
+      }
+      translatedClause = regionalResult.translatedText;
+    }
+
+    // Preserve the source clause's capitalization after a comma instead of
+    // turning a continuation into a new sentence.
+    if (/^\s*\p{Ll}/u.test(clause)) {
+      translatedClause = translatedClause.replace(
+        /^(\s*)(\p{Lu})/u,
+        (_match, leadingSpace: string, firstLetter: string) =>
+          `${leadingSpace}${firstLetter.toLocaleLowerCase("fr-FR")}`,
+      );
+    }
+    translatedClauses.push(translatedClause);
+  }
+
+  return translatedClauses.join("");
+}
+
 router.get("/translations/languages", (_req, res): void => {
   res.json(ListTranslationLanguagesResponse.parse(supportedLanguages));
 });
@@ -160,82 +311,23 @@ router.post("/translations", async (req, res): Promise<void> => {
   }
 
   try {
-    const protectedInput = protectStableTokens(text);
-    const searchParams = new URLSearchParams({
-      q: protectedInput.text,
-      langpair: `${providerLanguageCodes[source.code]}|${providerLanguageCodes[target.code]}`,
-      mt: "1",
-    });
-    const response = await fetch(`${translationApiUrl}?${searchParams}`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(20_000),
-    });
-
-    if (!response.ok) {
-      req.log.warn(
-        { providerStatus: response.status },
-        "Free translation provider returned an error",
+    let translatedText: string;
+    if (targetLanguage === "fr" && text.includes(",")) {
+      translatedText = await translateFrenchWithPreservedClauses(
+        text,
+        source,
+        preserveFormatting,
       );
-      res.status(502).json({
-        error: "The free translation service is unavailable right now. Please try again.",
-      });
-      return;
-    }
-
-    const payload: unknown = await response.json();
-    const providerPayload =
-      typeof payload === "object" && payload !== null
-        ? (payload as Record<string, unknown>)
-        : null;
-    const responseData =
-      providerPayload?.responseData &&
-      typeof providerPayload.responseData === "object"
-        ? (providerPayload.responseData as Record<string, unknown>)
-        : null;
-    const responseStatus = providerPayload?.responseStatus;
-    const responseDetails = providerPayload?.responseDetails;
-    const providerTranslatedText =
-      typeof responseData?.translatedText === "string"
-        ? responseData.translatedText
-        : "";
-
-    if (
-      (typeof responseStatus === "number" && responseStatus !== 200) ||
-      (typeof responseStatus === "string" && responseStatus !== "200") ||
-      (typeof responseDetails === "string" && responseDetails.trim())
-    ) {
-      req.log.warn(
-        { responseStatus, responseDetails },
-        "Free translation provider returned an invalid result",
-      );
-      res.status(502).json({
-        error: "The free translation service returned an invalid result. Please try again.",
-      });
-      return;
-    }
-
-    const translatedText = restoreStableTokens(
-      normalizeTranslatedText(providerTranslatedText, preserveFormatting),
-      protectedInput.tokens,
-    );
-
-    if (!translatedText) {
-      req.log.warn("Free translation provider returned an empty response");
-      res.status(502).json({
-        error: "The free translation service returned no text. Please try again.",
-      });
-      return;
-    }
-
-    if (comparableText(translatedText) === comparableText(text)) {
-      req.log.warn(
-        { sourceLanguage, targetLanguage },
-        "Free translation provider returned the original input",
-      );
-      res.status(502).json({
-        error: "The free translation service did not translate the text. Please try again.",
-      });
-      return;
+    } else {
+      const providerPair = getProviderPairCodes(source, target);
+      translatedText = (
+        await requestProviderTranslation(
+          text,
+          providerPair.sourceCode,
+          providerPair.targetCode,
+          preserveFormatting,
+        )
+      ).translatedText;
     }
 
     res.json(
