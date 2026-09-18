@@ -1,0 +1,67 @@
+export type SpeechRecognitionAlternativeLike = {
+  transcript: string;
+};
+
+export type SpeechRecognitionResultLike = {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+};
+
+export type SpeechRecognitionEventLike = {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+};
+
+export type SpeechRecognitionErrorEventLike = {
+  error: string;
+  message?: string;
+};
+
+export type BrowserSpeechRecognition = {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+type SpeechRecognitionConstructor = new () => BrowserSpeechRecognition;
+
+const speechLocales: Record<string, string> = {
+  en: "en-US",
+  bn: "bn-BD",
+  hi: "hi-IN",
+  ar: "ar-SA",
+  ur: "ur-PK",
+  es: "es-ES",
+  fr: "fr-FR",
+  it: "it-IT",
+  pt: "pt-BR",
+  de: "de-DE",
+  ja: "ja-JP",
+  ko: "ko-KR",
+  zh: "zh-CN",
+};
+
+export function getSpeechLocale(languageCode: string): string {
+  return speechLocales[languageCode] ?? languageCode;
+}
+
+export function getSpeechRecognition(): BrowserSpeechRecognition | null {
+  const speechWindow = window as Window & {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  };
+  const Constructor =
+    speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+  return Constructor ? new Constructor() : null;
+}

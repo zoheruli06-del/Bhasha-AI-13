@@ -1,18 +1,30 @@
-import { useEffect, useMemo, useState } from 'react';
+import {
+  type ChangeEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useForm } from 'react-hook-form';
 import {
   AlertCircle,
   ArrowLeftRight,
+  Camera,
   Check,
   ChevronRight,
   Clipboard,
   Clock3,
   Eraser,
+  Image as ImageIcon,
   Languages,
   LoaderCircle,
+  Mic,
   RefreshCw,
   Send,
   Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   getListTranslationLanguagesQueryKey,
@@ -24,6 +36,12 @@ import type {
   TranslationResult,
 } from '@workspace/api-client-react';
 import { Form } from '@/components/ui/form';
+import {
+  type BrowserSpeechRecognition,
+  getSpeechLocale,
+  getSpeechRecognition,
+} from '@/lib/browser-speech';
+import { extractTextFromImage } from '@/lib/image-ocr';
 
 type TranslationForm = {
   text: string;
@@ -32,6 +50,13 @@ type TranslationForm = {
 type RecentTranslation = TranslationResult & {
   id: string;
   inputText: string;
+};
+
+type VoiceState = 'idle' | 'listening' | 'processing' | 'error';
+type OcrState = 'idle' | 'processing' | 'error';
+type TranslationCallbacks = {
+  onSuccess?: () => void;
+  onError?: () => void;
 };
 
 const starterLanguages: TranslationLanguage[] = [
@@ -56,6 +81,22 @@ function languageLabel(language: TranslationLanguage | undefined, code: string) 
   return `${language.name} · ${language.nativeName}`;
 }
 
+function speechErrorMessage(code: string) {
+  if (code === 'not-allowed' || code === 'service-not-allowed') {
+    return 'Microphone permission was denied. Allow microphone access in your browser settings and try again.';
+  }
+  if (code === 'no-speech') {
+    return 'No speech was detected. Try speaking closer to the microphone.';
+  }
+  if (code === 'audio-capture') {
+    return 'No microphone is available. Check your device microphone and try again.';
+  }
+  if (code === 'language-not-supported') {
+    return 'Voice input is not available for the selected source language on this device.';
+  }
+  return 'Voice input could not start. Check microphone access and try again.';
+}
+
 function Home() {
   const languagesQuery = useListTranslationLanguages({
     query: {
@@ -78,6 +119,16 @@ function Home() {
   const [recent, setRecent] = useState<RecentTranslation[]>([]);
   const [copied, setCopied] = useState(false);
   const [inputError, setInputError] = useState('');
+  const [voiceState, setVoiceState] = useState<VoiceState>('idle');
+  const [voiceError, setVoiceError] = useState('');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [ocrState, setOcrState] = useState<OcrState>('idle');
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrText, setOcrText] = useState('');
+  const [ocrFileName, setOcrFileName] = useState('');
+  const [ocrError, setOcrError] = useState('');
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!languages.length) return;
@@ -100,14 +151,19 @@ function Home() {
   const targetMeta = languages.find((language) => language.code === targetLanguage);
   const isLanguageLoading = languagesQuery.isLoading && languageList.length === 0;
 
-  const handleTranslate = (values: TranslationForm) => {
-    const cleanText = values.text.trim();
+  const translateDraft = (
+    rawText: string,
+    callbacks: TranslationCallbacks = {},
+  ) => {
+    const cleanText = rawText.trim();
     if (!cleanText) {
       setInputError('Write something first so Bhasha can carry it across.');
+      callbacks.onError?.();
       return;
     }
     if (!sourceLanguage || !targetLanguage || sourceLanguage === targetLanguage) {
       setInputError('Choose two different languages to translate between.');
+      callbacks.onError?.();
       return;
     }
     setInputError('');
@@ -137,10 +193,185 @@ function Home() {
                 item.targetLanguage !== translation.targetLanguage,
             ),
           ].slice(0, 4));
+          callbacks.onSuccess?.();
         },
+        onError: () => callbacks.onError?.(),
       },
     );
   };
+
+  const handleTranslate = (values: TranslationForm) => {
+    translateDraft(values.text);
+  };
+
+  const startVoiceCapture = () => {
+    if (recognitionRef.current) return;
+    const recognition = getSpeechRecognition();
+    if (!recognition) {
+      setVoiceState('error');
+      setVoiceError(
+        'Voice input is not available in this browser. Try Chrome on Android or another supported browser.',
+      );
+      return;
+    }
+    if (!sourceLanguage || !targetLanguage || sourceLanguage === targetLanguage) {
+      setInputError('Choose two different languages before using voice translation.');
+      return;
+    }
+
+    let finalTranscript = '';
+    let hadRecognitionError = false;
+    const sourceAtStart = sourceLanguage;
+    setVoiceError('');
+    setInputError('');
+    setResult(null);
+    setVoiceState('processing');
+
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = getSpeechLocale(sourceAtStart);
+    recognition.onstart = () => setVoiceState('listening');
+    recognition.onresult = (event) => {
+      let interimTranscript = '';
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const transcript = event.results[index][0]?.transcript ?? '';
+        if (event.results[index].isFinal) {
+          finalTranscript += transcript;
+        } else {
+          interimTranscript += transcript;
+        }
+      }
+      const liveTranscript = `${finalTranscript}${interimTranscript}`.trim();
+      if (liveTranscript) {
+        form.setValue('text', liveTranscript, { shouldDirty: true });
+      }
+    };
+    recognition.onerror = (event) => {
+      hadRecognitionError = true;
+      recognitionRef.current = null;
+      setVoiceState('error');
+      setVoiceError(speechErrorMessage(event.error));
+    };
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      if (hadRecognitionError) return;
+      const recognizedText = finalTranscript.trim();
+      if (!recognizedText) {
+        setVoiceState('error');
+        setVoiceError(
+          'No speech was captured. Tap the microphone and try speaking again.',
+        );
+        return;
+      }
+      form.setValue('text', recognizedText, { shouldDirty: true });
+      setVoiceState('processing');
+      translateDraft(recognizedText, {
+        onSuccess: () => setVoiceState('idle'),
+        onError: () => {
+          setVoiceState('error');
+          setVoiceError('Speech was captured, but translation could not be completed.');
+        },
+      });
+    };
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setVoiceState('error');
+      setVoiceError(
+        'Voice input could not start. Check microphone permission and try again.',
+      );
+    }
+  };
+
+  const stopVoiceCapture = () => {
+    recognitionRef.current?.stop();
+  };
+
+  const speakResult = () => {
+    if (!result?.translatedText) return;
+    if (!('speechSynthesis' in window)) {
+      setVoiceError(
+        'Text-to-speech is not available in this browser or device.',
+      );
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(result.translatedText);
+    utterance.lang = getSpeechLocale(result.targetLanguage);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => {
+      setIsSpeaking(false);
+      setVoiceError('The translated text could not be spoken on this device.');
+    };
+    setVoiceError('');
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const stopSpeaking = () => {
+    window.speechSynthesis?.cancel();
+    setIsSpeaking(false);
+  };
+
+  const handleImageSelected = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setOcrState('error');
+      setOcrError('Choose an image file to scan.');
+      return;
+    }
+    if (!sourceLanguage || !targetLanguage || sourceLanguage === targetLanguage) {
+      setInputError('Choose two different languages before scanning an image.');
+      return;
+    }
+
+    setOcrState('processing');
+    setOcrProgress(0);
+    setOcrError('');
+    setOcrText('');
+    setOcrFileName(file.name);
+    setInputError('');
+    setResult(null);
+    stopSpeaking();
+
+    void extractTextFromImage(file, sourceLanguage, ({ progress }) => {
+      setOcrProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
+    })
+      .then((recognizedText) => {
+        if (!recognizedText.trim()) {
+          setOcrState('error');
+          setOcrError(
+            'No text was detected. Try a sharper, brighter image with the text facing the camera.',
+          );
+          return;
+        }
+        setOcrText(recognizedText);
+        setOcrState('idle');
+        form.setValue('text', recognizedText, { shouldDirty: true });
+        translateDraft(recognizedText);
+      })
+      .catch((error: unknown) => {
+        setOcrState('error');
+        setOcrError(
+          errorMessage(
+            error,
+            'The image could not be read. Try a clearer image or another supported source language.',
+          ),
+        );
+      });
+  };
+
+  useEffect(
+    () => () => {
+      recognitionRef.current?.abort();
+      window.speechSynthesis?.cancel();
+    },
+    [],
+  );
 
   const swapLanguages = () => {
     if (!sourceLanguage || !targetLanguage) return;
@@ -156,6 +387,14 @@ function Home() {
     setResult(null);
     setCopied(false);
     setInputError('');
+    setVoiceState('idle');
+    setVoiceError('');
+    setOcrState('idle');
+    setOcrProgress(0);
+    setOcrText('');
+    setOcrFileName('');
+    setOcrError('');
+    stopSpeaking();
     translateText.reset();
   };
 
@@ -317,6 +556,116 @@ function Home() {
                     className="bhasha-textarea mt-5 w-full resize-none rounded-xl border-0 bg-transparent py-2 text-[17px] leading-8 text-foreground placeholder:text-muted-foreground/60 sm:text-[18px]"
                     data-testid="textarea-translation-input"
                   />
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        voiceState === 'listening'
+                          ? stopVoiceCapture()
+                          : startVoiceCapture()
+                      }
+                      disabled={ocrState === 'processing' || translateText.isPending}
+                      aria-pressed={voiceState === 'listening'}
+                      className={`bhasha-focus inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition-colors disabled:cursor-wait disabled:opacity-55 ${
+                        voiceState === 'listening'
+                          ? 'border-destructive/35 bg-destructive/[.07] text-destructive'
+                          : 'border-primary/20 bg-primary/[.06] text-primary hover:bg-primary/10'
+                      }`}
+                      data-testid="button-voice-translation"
+                    >
+                      {voiceState === 'listening' ? (
+                        <>
+                          <Square className="size-3.5 fill-current" />
+                          Stop listening
+                        </>
+                      ) : voiceState === 'processing' ? (
+                        <>
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                          Processing voice
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="size-3.5" />
+                          Voice translation
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => imageInputRef.current?.click()}
+                      disabled={
+                        voiceState === 'listening' ||
+                        ocrState === 'processing' ||
+                        translateText.isPending
+                      }
+                      className="bhasha-focus inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#df7c62]/30 bg-[#df7c62]/[.07] px-3 py-2 text-xs font-bold text-[#a9513e] transition-colors hover:bg-[#df7c62]/[.13] disabled:cursor-wait disabled:opacity-55"
+                      data-testid="button-camera-scan"
+                    >
+                      {ocrState === 'processing' ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="size-3.5" />
+                      )}
+                      {ocrState === 'processing' ? 'Scanning image' : 'Camera / Scan image'}
+                    </button>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="sr-only"
+                      onChange={handleImageSelected}
+                      data-testid="input-image-scan"
+                    />
+                  </div>
+                  {!ocrError && ocrState === 'idle' && (
+                    <p className="mt-2 text-[11px] leading-4 text-muted-foreground" data-testid="status-camera-help">
+                      On a phone, allow camera access when prompted. If access is blocked, allow it in browser settings or choose an existing image.
+                    </p>
+                  )}
+                  <div className="mt-3 space-y-2 text-xs" aria-live="polite">
+                    {voiceState === 'listening' && (
+                      <p className="flex items-center gap-1.5 font-semibold text-primary" data-testid="status-voice-listening">
+                        <span className="size-2 animate-pulse rounded-full bg-primary" />
+                        Listening in {sourceMeta?.name ?? 'the selected language'}...
+                      </p>
+                    )}
+                    {voiceState === 'processing' && (
+                      <p className="flex items-center gap-1.5 text-muted-foreground" data-testid="status-voice-processing">
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                        Converting your speech and translating it...
+                      </p>
+                    )}
+                    {voiceError && (
+                      <p className="flex items-start gap-1.5 font-semibold text-destructive" data-testid="status-voice-error">
+                        <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                        {voiceError}
+                      </p>
+                    )}
+                    {ocrState === 'processing' && (
+                      <p className="flex items-center gap-1.5 text-muted-foreground" data-testid="status-ocr-processing">
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                        Reading {ocrFileName || 'your image'} ({ocrProgress}%)
+                      </p>
+                    )}
+                    {ocrError && (
+                      <p className="flex items-start gap-1.5 font-semibold text-destructive" data-testid="status-ocr-error">
+                        <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                        {ocrError}
+                      </p>
+                    )}
+                  </div>
+                  {ocrText && (
+                    <div className="mt-4 rounded-xl border border-[#df7c62]/20 bg-[#df7c62]/[.045] p-3" data-testid="ocr-text-preview">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#a9513e]">
+                        <ImageIcon className="size-3.5" />
+                        Text found in {ocrFileName || 'image'}
+                      </div>
+                      <p className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap text-xs leading-5 text-foreground/80">
+                        {ocrText}
+                      </p>
+                    </div>
+                  )}
                   <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
                     <span>{text.length.toLocaleString()} / 12,000 characters</span>
                     {text.length > 0 && (
@@ -398,15 +747,27 @@ function Home() {
                           <span className="text-[11px] font-medium text-muted-foreground">
                             {result.characterCount.toLocaleString()} characters · {result.model}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => void copyResult()}
-                            className="bhasha-focus inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-primary transition-colors hover:bg-secondary/65"
-                            data-testid="button-copy-translation"
-                          >
-                            {copied ? <Check className="size-3.5" /> : <Clipboard className="size-3.5" />}
-                            {copied ? 'Copied' : 'Copy'}
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={isSpeaking ? stopSpeaking : speakResult}
+                              className="bhasha-focus inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-primary transition-colors hover:bg-secondary/65"
+                              aria-label={isSpeaking ? 'Stop speaking translation' : 'Speak translation aloud'}
+                              data-testid="button-speak-translation"
+                            >
+                              {isSpeaking ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+                              {isSpeaking ? 'Stop' : 'Listen'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void copyResult()}
+                              className="bhasha-focus inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-primary transition-colors hover:bg-secondary/65"
+                              data-testid="button-copy-translation"
+                            >
+                              {copied ? <Check className="size-3.5" /> : <Clipboard className="size-3.5" />}
+                              {copied ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ) : (
