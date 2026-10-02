@@ -40,6 +40,7 @@ import {
   type BrowserSpeechRecognition,
   getSpeechLocale,
   getSpeechRecognition,
+  getSpeechSynthesisVoice,
 } from '@/lib/browser-speech';
 import { extractTextFromImage } from '@/lib/image-ocr';
 
@@ -297,9 +298,17 @@ function Home() {
       );
       return;
     }
+    const targetVoice = getSpeechSynthesisVoice(result.targetLanguage);
+    if (!targetVoice) {
+      setVoiceError(
+        `Text-to-speech for ${targetMeta?.name ?? result.targetLanguage} is not available on this device. You can still read or copy the translation.`,
+      );
+      return;
+    }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(result.translatedText);
     utterance.lang = getSpeechLocale(result.targetLanguage);
+    utterance.voice = targetVoice;
     utterance.onend = () => setIsSpeaking(false);
     utterance.onerror = () => {
       setIsSpeaking(false);

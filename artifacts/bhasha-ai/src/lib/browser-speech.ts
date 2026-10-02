@@ -56,6 +56,22 @@ export function getSpeechLocale(languageCode: string): string {
   return speechLocales[languageCode] ?? languageCode;
 }
 
+export function getSpeechSynthesisVoice(
+  languageCode: string,
+): SpeechSynthesisVoice | null {
+  if (!("speechSynthesis" in window)) return null;
+
+  const locale = getSpeechLocale(languageCode).toLowerCase();
+  const language = locale.split("-")[0];
+  const voices = window.speechSynthesis.getVoices();
+
+  return (
+    voices.find((voice) => voice.lang.toLowerCase() === locale) ??
+    voices.find((voice) => voice.lang.toLowerCase().split("-")[0] === language) ??
+    null
+  );
+}
+
 export function getSpeechRecognition(): BrowserSpeechRecognition | null {
   const speechWindow = window as Window & {
     SpeechRecognition?: SpeechRecognitionConstructor;
