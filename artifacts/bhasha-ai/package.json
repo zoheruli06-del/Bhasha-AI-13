@@ -75,6 +75,7 @@
     "zod": "catalog:"
   },
   "dependencies": {
+    "pdfjs-dist": "^6.3.289",
     "tesseract.js": "^7.0.0"
   }
 }

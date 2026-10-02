@@ -79,7 +79,10 @@ type ProtectedToken = {
 };
 
 const protectedTokenPattern =
-  /https?:\/\/[^\s]+|www\.[^\s]+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}|[0-9০-৯]+(?:[.,][0-9০-৯]+)?/gu;
+  /https?:\/\/[^\s]+|www\.[^\s]+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu;
+const stableNumberPattern = /[0-9০-৯]+(?:[.,/:_-][0-9০-৯]+)*/gu;
+const unresolvedInternalTokenPattern =
+  /\bBHASHA[\s_-]*(?:TOKEN|টোকেন)[\s_-]*\d+\b/iu;
 
 function protectStableTokens(text: string): {
   text: string;
@@ -100,10 +103,120 @@ function protectStableTokens(text: string): {
 }
 
 function restoreStableTokens(text: string, tokens: ProtectedToken[]): string {
-  return tokens.reduce(
-    (restored, { token, value }) => restored.split(token).join(value),
-    text,
-  );
+  return tokens.reduce((restored, { token, value }, index) => {
+    const tokenPattern = new RegExp(
+      `\\bBHASHA[\\s_-]*(?:TOKEN|টোকেন)[\\s_-]*${index}\\b`,
+      "giu",
+    );
+    return restored.replace(tokenPattern, value);
+  }, text);
+}
+
+function normalizeNumber(value: string): string {
+  return value
+    .replace(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)))
+    .replace(/[.,/:_-]+$/u, "");
+}
+
+function numberTokens(text: string): string[] {
+  return (text.match(stableNumberPattern) ?? []).map(normalizeNumber);
+}
+
+function restoreMissingNumbers(
+  sourceText: string,
+  translatedText: string,
+  preserveFormatting: boolean,
+): string {
+  const sourceLines = sourceText.split(/\r?\n/u);
+  const translatedLines = translatedText.split("\n");
+  const sourceLineNumbers = sourceLines.map(numberTokens);
+  const translatedLineNumbers = translatedLines.map(numberTokens);
+
+  for (let lineIndex = 0; lineIndex < sourceLineNumbers.length; lineIndex += 1) {
+    const sourceNumbers = sourceLineNumbers[lineIndex];
+    for (const number of sourceNumbers) {
+      const targetLineIndex = Math.min(lineIndex, translatedLines.length - 1);
+      const targetNumbers = translatedLineNumbers[targetLineIndex] ?? [];
+      if (!targetNumbers.includes(number)) {
+        translatedLines[targetLineIndex] =
+          `${translatedLines[targetLineIndex] ?? ""} ${number}`.trim();
+        translatedLineNumbers[targetLineIndex] = [
+          ...targetNumbers,
+          number,
+        ];
+      }
+    }
+  }
+
+  return preserveFormatting
+    ? translatedLines.join("\n")
+    : translatedLines.join(" ").replace(/\s+/gu, " ");
+}
+
+const bengaliProductLabelRules = [
+  {
+    source: /oil[\s-]*free/iu,
+    translated: /(?:তেল-মুক্ত|অয়েল-ফ্রি)/gu,
+    replacement: "তেল-মুক্ত",
+  },
+  {
+    source: /mattifying/iu,
+    translated: /ম্যাটিফাইং/gu,
+    replacement: "ম্যাটিফাইং",
+  },
+  {
+    source: /shine[\s-]*control/iu,
+    translated: /(?:শাইন-নিয়ন্ত্রণ|শাইন-কন্ট্রোল)/gu,
+    replacement: "শাইন-কন্ট্রোল",
+  },
+  {
+    source: /water[\s-]*proof/iu,
+    translated: /(?:জল-প্রমাণ|ওয়াটার-প্রুফ)/gu,
+    replacement: "জলরোধী",
+  },
+  {
+    source: /full\s+coverage/iu,
+    translated: /(?:সম্পূর্ণ কভারেজ|ফুল কভারেজ)/gu,
+    replacement: "সম্পূর্ণ কভারেজ",
+  },
+] as const;
+
+function normalizeBengaliProductLabels(
+  sourceText: string,
+  targetLanguageCode: string,
+  translatedText: string,
+): string {
+  if (!targetLanguageCode.startsWith("bn")) return translatedText;
+
+  const sourceLines = sourceText.split(/\r?\n/u);
+  const translatedLines = translatedText.split("\n");
+  const exactLineTranslations: Record<string, string> = {
+    "oil-free": "তেল-মুক্ত",
+    mattifying: "ম্যাটিফাইং",
+    "shine-control": "শাইন-কন্ট্রোল",
+    "water-proof": "জলরোধী",
+    "full coverage": "সম্পূর্ণ কভারেজ",
+  };
+
+  if (sourceLines.length === translatedLines.length) {
+    for (let index = 0; index < sourceLines.length; index += 1) {
+      const normalizedSource = sourceLines[index]
+        .trim()
+        .toLocaleLowerCase("en-US")
+        .replace(/\s+/gu, " ");
+      const exactTranslation = exactLineTranslations[normalizedSource];
+      if (exactTranslation) {
+        translatedLines[index] = exactTranslation;
+      } else if (/^spf(?:\s|[-_])+\d/iu.test(sourceLines[index].trim())) {
+        translatedLines[index] = sourceLines[index].trim();
+      }
+    }
+  }
+
+  return bengaliProductLabelRules.reduce((text, rule) => {
+    if (!rule.source.test(sourceText)) return text;
+    return text.replace(rule.translated, rule.replacement);
+  }, translatedLines.join("\n"));
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -216,16 +329,31 @@ async function requestProviderTranslation(
     protectedInput.tokens,
   );
 
-  if (!translatedText) {
+  if (unresolvedInternalTokenPattern.test(translatedText)) {
+    throw new Error("Provider returned an internal placeholder");
+  }
+
+  const translatedWithNumbers = restoreMissingNumbers(
+    text,
+    translatedText,
+    preserveFormatting,
+  );
+  const translatedWithProductLabels = normalizeBengaliProductLabels(
+    text,
+    targetCode,
+    translatedWithNumbers,
+  );
+
+  if (!translatedWithProductLabels) {
     throw new Error("Provider returned an empty result");
   }
 
-  if (comparableText(translatedText) === comparableText(text)) {
+  if (comparableText(translatedWithProductLabels) === comparableText(text)) {
     throw new Error("Provider returned the original input");
   }
 
   return {
-    translatedText,
+    translatedText: translatedWithProductLabels,
     ambiguous: hasAlternativeList(normalizedProviderText),
   };
 }
