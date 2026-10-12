@@ -408,6 +408,83 @@ async function translateFrenchWithPreservedClauses(
   return translatedClauses.join("");
 }
 
+class TranslationInputError extends Error {}
+
+const maxProviderQueryLength = 420;
+
+function splitProviderLine(line: string): string[] {
+  const words = line.trim().split(/\s+/u).filter(Boolean);
+  const chunks: string[] = [];
+  let current = "";
+
+  for (const word of words) {
+    if (word.length > maxProviderQueryLength) {
+      throw new TranslationInputError(
+        "A single unbroken text segment is too long for translation. Add spaces or shorten it and try again.",
+      );
+    }
+
+    if (current && current.length + word.length + 1 > maxProviderQueryLength) {
+      chunks.push(current);
+      current = word;
+    } else {
+      current = current ? `${current} ${word}` : word;
+    }
+  }
+
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+async function translateWithProvider(
+  text: string,
+  sourceLanguage: SupportedLanguage,
+  targetLanguage: SupportedLanguage,
+  preserveFormatting: boolean,
+): Promise<string> {
+  if (!text.trim()) {
+    throw new TranslationInputError("Enter text before translating.");
+  }
+
+  const normalizedText = text.replace(/\r\n?/gu, "\n");
+  const lines = preserveFormatting
+    ? normalizedText.split("\n")
+    : [normalizedText.replace(/\s+/gu, " ").trim()];
+  const translatedLines: string[] = [];
+
+  for (const line of lines) {
+    if (!line.trim()) {
+      translatedLines.push("");
+      continue;
+    }
+
+    const translatedChunks: string[] = [];
+    for (const chunk of splitProviderLine(line)) {
+      if (targetLanguage.code === "fr" && chunk.includes(",")) {
+        translatedChunks.push(
+          await translateFrenchWithPreservedClauses(
+            chunk,
+            sourceLanguage,
+            preserveFormatting,
+          ),
+        );
+      } else {
+        const providerPair = getProviderPairCodes(sourceLanguage, targetLanguage);
+        const result = await requestProviderTranslation(
+          chunk,
+          providerPair.sourceCode,
+          providerPair.targetCode,
+          preserveFormatting,
+        );
+        translatedChunks.push(result.translatedText);
+      }
+    }
+    translatedLines.push(translatedChunks.join(" "));
+  }
+
+  return (preserveFormatting ? translatedLines.join("\n") : translatedLines.join(" ")).trim();
+}
+
 router.get("/translations/languages", (_req, res): void => {
   res.json(ListTranslationLanguagesResponse.parse(supportedLanguages));
 });
@@ -439,24 +516,12 @@ router.post("/translations", async (req, res): Promise<void> => {
   }
 
   try {
-    let translatedText: string;
-    if (targetLanguage === "fr" && text.includes(",")) {
-      translatedText = await translateFrenchWithPreservedClauses(
-        text,
-        source,
-        preserveFormatting,
-      );
-    } else {
-      const providerPair = getProviderPairCodes(source, target);
-      translatedText = (
-        await requestProviderTranslation(
-          text,
-          providerPair.sourceCode,
-          providerPair.targetCode,
-          preserveFormatting,
-        )
-      ).translatedText;
-    }
+    const translatedText = await translateWithProvider(
+      text,
+      source,
+      target,
+      preserveFormatting,
+    );
 
     res.json(
       TranslateTextResponse.parse({
@@ -468,6 +533,10 @@ router.post("/translations", async (req, res): Promise<void> => {
       }),
     );
   } catch (error) {
+    if (error instanceof TranslationInputError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
     req.log.error({ err: error }, "Free translation provider request failed");
     res.status(502).json({
       error:

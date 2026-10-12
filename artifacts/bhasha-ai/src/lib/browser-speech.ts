@@ -34,6 +34,27 @@ export type BrowserSpeechRecognition = {
   abort: () => void;
 };
 
+export function updateFinalSpeechSegments(
+  segments: Map<number, string>,
+  event: SpeechRecognitionEventLike,
+): string {
+  for (let index = event.resultIndex; index < event.results.length; index += 1) {
+    const result = event.results[index];
+    if (result.isFinal) {
+      segments.set(index, result[0]?.transcript ?? "");
+    }
+  }
+
+  return getFinalSpeechText(segments);
+}
+
+export function getFinalSpeechText(segments: Map<number, string>): string {
+  return [...segments.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, transcript]) => transcript)
+    .join("");
+}
+
 type SpeechRecognitionConstructor = new () => BrowserSpeechRecognition;
 
 const speechLocales: Record<string, string> = {
@@ -86,6 +107,38 @@ export function getSpeechSynthesisVoice(
     voices.find((voice) => voice.lang.toLowerCase().split("-")[0] === language) ??
     null
   );
+}
+
+export function getSpeechSynthesisVoiceReady(
+  languageCode: string,
+  timeoutMs = 1500,
+): Promise<SpeechSynthesisVoice | null> {
+  if (!("speechSynthesis" in window)) return Promise.resolve(null);
+
+  const synthesis = window.speechSynthesis;
+  const findVoice = () => getSpeechSynthesisVoice(languageCode);
+  const availableVoice = findVoice();
+  if (availableVoice) return Promise.resolve(availableVoice);
+
+  return new Promise((resolve) => {
+    let timeoutId = 0;
+    let settled = false;
+    const finish = (voice: SpeechSynthesisVoice | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      synthesis.removeEventListener("voiceschanged", checkForVoice);
+      resolve(voice);
+    };
+    const checkForVoice = () => {
+      const voice = findVoice();
+      if (voice) finish(voice);
+    };
+
+    synthesis.addEventListener("voiceschanged", checkForVoice);
+    timeoutId = window.setTimeout(() => finish(findVoice()), timeoutMs);
+    checkForVoice();
+  });
 }
 
 export function getSpeechRecognition(): BrowserSpeechRecognition | null {

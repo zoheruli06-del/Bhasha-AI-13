@@ -40,10 +40,16 @@ import {
   type BrowserSpeechRecognition,
   getSpeechLocale,
   getSpeechRecognition,
-  getSpeechSynthesisVoice,
+  getSpeechSynthesisVoiceReady,
+  getFinalSpeechText,
   speechErrorMessage,
+  updateFinalSpeechSegments,
 } from '@/lib/browser-speech';
-import { extractTextFromImage } from '@/lib/image-ocr';
+import {
+  extractTextFromImage,
+  maxImageBytes,
+  ocrReviewConfidence,
+} from '@/lib/image-ocr';
 import { ConversationMode } from '@/components/conversation-mode';
 import { DocumentTranslator } from '@/components/document-translator';
 
@@ -115,8 +121,23 @@ function Home() {
   const [ocrText, setOcrText] = useState('');
   const [ocrFileName, setOcrFileName] = useState('');
   const [ocrError, setOcrError] = useState('');
+  const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
+  const [ocrQualityWarning, setOcrQualityWarning] = useState('');
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const translationRequestVersionRef = useRef(0);
+  const speechRequestVersionRef = useRef(0);
+
+  const invalidateTranslation = () => {
+    translationRequestVersionRef.current += 1;
+    speechRequestVersionRef.current += 1;
+    window.speechSynthesis?.cancel();
+    setIsSpeaking(false);
+    setResult(null);
+    setCopied(false);
+    setVoiceError('');
+    translateText.reset();
+  };
 
   useEffect(() => {
     if (!languages.length) return;
@@ -154,6 +175,7 @@ function Home() {
       callbacks.onError?.();
       return;
     }
+    const requestVersion = ++translationRequestVersionRef.current;
     setInputError('');
     setCopied(false);
     setResult(null);
@@ -168,6 +190,7 @@ function Home() {
       },
       {
         onSuccess: (translation) => {
+          if (requestVersion !== translationRequestVersionRef.current) return;
           setResult(translation);
           setRecent((current) => [
             {
@@ -183,7 +206,11 @@ function Home() {
           ].slice(0, 4));
           callbacks.onSuccess?.();
         },
-        onError: () => callbacks.onError?.(),
+        onError: () => {
+          if (requestVersion === translationRequestVersionRef.current) {
+            callbacks.onError?.();
+          }
+        },
       },
     );
   };
@@ -207,12 +234,13 @@ function Home() {
       return;
     }
 
-    let finalTranscript = '';
+    const finalSegments = new Map<number, string>();
     let hadRecognitionError = false;
+    let handledEnd = false;
     const sourceAtStart = sourceLanguage;
+    invalidateTranslation();
     setVoiceError('');
     setInputError('');
-    setResult(null);
     setVoiceState('processing');
 
     recognition.continuous = false;
@@ -220,13 +248,9 @@ function Home() {
     recognition.lang = getSpeechLocale(sourceAtStart);
     recognition.onstart = () => setVoiceState('listening');
     recognition.onresult = (event) => {
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        if (event.results[index].isFinal) {
-          finalTranscript += event.results[index][0]?.transcript ?? '';
-        }
-      }
-      if (finalTranscript.trim()) {
-        form.setValue('text', finalTranscript.trim(), { shouldDirty: true });
+      const transcript = updateFinalSpeechSegments(finalSegments, event).trim();
+      if (transcript) {
+        form.setValue('text', transcript, { shouldDirty: true });
       }
     };
     recognition.onerror = (event) => {
@@ -236,9 +260,11 @@ function Home() {
       setVoiceError(speechErrorMessage(event.error));
     };
     recognition.onend = () => {
+      if (handledEnd) return;
+      handledEnd = true;
       recognitionRef.current = null;
       if (hadRecognitionError) return;
-      const recognizedText = finalTranscript.trim();
+      const recognizedText = getFinalSpeechText(finalSegments).trim();
       if (!recognizedText) {
         setVoiceState('error');
         setVoiceError(
@@ -280,28 +306,43 @@ function Home() {
       );
       return;
     }
-    const targetVoice = getSpeechSynthesisVoice(result.targetLanguage);
-    if (!targetVoice) {
-      setVoiceError(
-        `Text-to-speech for ${targetMeta?.name ?? result.targetLanguage} is not available on this device. You can still read or copy the translation.`,
-      );
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(result.translatedText);
-    utterance.lang = getSpeechLocale(result.targetLanguage);
-    utterance.voice = targetVoice;
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => {
-      setIsSpeaking(false);
-      setVoiceError('The translated text could not be spoken on this device.');
-    };
     setVoiceError('');
     setIsSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+    const requestVersion = ++speechRequestVersionRef.current;
+    const translation = result;
+    void getSpeechSynthesisVoiceReady(translation.targetLanguage)
+      .then((targetVoice) => {
+        if (requestVersion !== speechRequestVersionRef.current) return;
+        if (!targetVoice) {
+          setIsSpeaking(false);
+          setVoiceError(
+            `Text-to-speech for ${targetMeta?.name ?? translation.targetLanguage} is not available on this device. You can still read or copy the translation.`,
+          );
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(translation.translatedText);
+        utterance.lang = getSpeechLocale(translation.targetLanguage);
+        utterance.voice = targetVoice;
+        utterance.onend = () => {
+          if (requestVersion === speechRequestVersionRef.current) setIsSpeaking(false);
+        };
+        utterance.onerror = () => {
+          if (requestVersion !== speechRequestVersionRef.current) return;
+          setIsSpeaking(false);
+          setVoiceError('The translated text could not be spoken on this device.');
+        };
+        window.speechSynthesis.speak(utterance);
+      })
+      .catch(() => {
+        if (requestVersion !== speechRequestVersionRef.current) return;
+        setIsSpeaking(false);
+        setVoiceError('The translated text could not be spoken on this device.');
+      });
   };
 
   const stopSpeaking = () => {
+    speechRequestVersionRef.current += 1;
     window.speechSynthesis?.cancel();
     setIsSpeaking(false);
   };
@@ -315,24 +356,34 @@ function Home() {
       setOcrError('Choose an image file to scan.');
       return;
     }
+    if (file.size > maxImageBytes) {
+      setOcrState('error');
+      setOcrError('This image is too large. Choose an image smaller than 15 MB.');
+      setOcrConfidence(null);
+      setOcrQualityWarning('');
+      return;
+    }
     if (!sourceLanguage || !targetLanguage || sourceLanguage === targetLanguage) {
       setInputError('Choose two different languages before scanning an image.');
       return;
     }
 
+    invalidateTranslation();
     setOcrState('processing');
     setOcrProgress(0);
     setOcrError('');
     setOcrText('');
+    setOcrConfidence(null);
+    setOcrQualityWarning('');
     setOcrFileName(file.name);
     setInputError('');
-    setResult(null);
     stopSpeaking();
 
     void extractTextFromImage(file, sourceLanguage, ({ progress }) => {
       setOcrProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
     })
-      .then((recognizedText) => {
+      .then((ocrResult) => {
+        const recognizedText = ocrResult.text;
         if (!recognizedText.trim()) {
           setOcrState('error');
           setOcrError(
@@ -340,12 +391,20 @@ function Home() {
           );
           return;
         }
+        setOcrConfidence(ocrResult.confidence);
+        setOcrQualityWarning(
+          ocrResult.confidence < ocrReviewConfidence
+            ? `OCR confidence is low (${Math.round(ocrResult.confidence)}%). Check and correct every word before translating.`
+            : '',
+        );
         setOcrText(recognizedText);
         setOcrState('idle');
         form.setValue('text', recognizedText, { shouldDirty: true });
       })
       .catch((error: unknown) => {
         setOcrState('error');
+        setOcrConfidence(null);
+        setOcrQualityWarning('');
         setOcrError(
           errorMessage(
             error,
@@ -358,6 +417,7 @@ function Home() {
   useEffect(
     () => () => {
       recognitionRef.current?.abort();
+      speechRequestVersionRef.current += 1;
       window.speechSynthesis?.cancel();
     },
     [],
@@ -365,27 +425,26 @@ function Home() {
 
   const swapLanguages = () => {
     if (!sourceLanguage || !targetLanguage) return;
+    invalidateTranslation();
     setSourceLanguage(targetLanguage);
     setTargetLanguage(sourceLanguage);
-    setResult(null);
-    setCopied(false);
     setInputError('');
   };
 
   const clearComposer = () => {
+    invalidateTranslation();
     form.reset({ text: '' });
-    setResult(null);
-    setCopied(false);
     setInputError('');
     setVoiceState('idle');
     setVoiceError('');
     setOcrState('idle');
     setOcrProgress(0);
     setOcrText('');
+    setOcrConfidence(null);
+    setOcrQualityWarning('');
     setOcrFileName('');
     setOcrError('');
     stopSpeaking();
-    translateText.reset();
   };
 
   const copyResult = async () => {
@@ -400,12 +459,18 @@ function Home() {
   };
 
   const loadRecent = (item: RecentTranslation) => {
+    invalidateTranslation();
     form.setValue('text', item.inputText, { shouldDirty: true });
     setSourceLanguage(item.sourceLanguage);
     setTargetLanguage(item.targetLanguage);
     setResult(item);
     setInputError('');
     setCopied(false);
+    setOcrText('');
+    setOcrConfidence(null);
+    setOcrQualityWarning('');
+    setOcrFileName('');
+    setOcrError('');
   };
 
   return (
@@ -515,10 +580,11 @@ function Home() {
                       id="source-language"
                       value={sourceLanguage}
                       onChange={(event) => {
+                        invalidateTranslation();
                         setSourceLanguage(event.target.value);
                         setInputError('');
                       }}
-                      disabled={isLanguageLoading}
+                      disabled={isLanguageLoading || voiceState === 'listening' || voiceState === 'processing' || translateText.isPending}
                       className="bhasha-focus bhasha-select h-12 w-full cursor-pointer rounded-xl border border-border bg-background px-4 pr-10 text-sm font-semibold text-foreground transition-colors hover:border-primary/55 disabled:cursor-wait disabled:opacity-60"
                       data-testid="select-source-language"
                     >
@@ -540,6 +606,7 @@ function Home() {
                     maxLength={12000}
                     aria-label="Text to translate"
                     onChange={(event) => {
+                      invalidateTranslation();
                       form.setValue('text', event.target.value, { shouldDirty: true });
                       if (ocrFileName) setOcrText(event.target.value);
                       if (inputError) setInputError('');
@@ -586,6 +653,7 @@ function Home() {
                       onClick={() => imageInputRef.current?.click()}
                       disabled={
                         voiceState === 'listening' ||
+                        voiceState === 'processing' ||
                         ocrState === 'processing' ||
                         translateText.isPending
                       }
@@ -645,6 +713,12 @@ function Home() {
                         {ocrError}
                       </p>
                     )}
+                    {ocrQualityWarning && (
+                      <p className="flex items-start gap-1.5 font-semibold text-destructive" role="status" data-testid="status-ocr-quality-warning">
+                        <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                        {ocrQualityWarning}
+                      </p>
+                    )}
                   </div>
                   {ocrText && (
                     <div className="mt-4 rounded-xl border border-[#df7c62]/20 bg-[#df7c62]/[.045] p-3" data-testid="ocr-text-preview">
@@ -655,6 +729,11 @@ function Home() {
                       <p className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap text-xs leading-5 text-foreground/80">
                         {ocrText}
                       </p>
+                        {ocrConfidence !== null && !ocrQualityWarning && (
+                          <p className="mt-2 text-[11px] text-muted-foreground">
+                            OCR confidence: {Math.round(ocrConfidence)}%
+                          </p>
+                        )}
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                         <p className="text-[11px] leading-4 text-muted-foreground">
                           Review and correct the text above before translating.
@@ -692,7 +771,7 @@ function Home() {
                   <button
                     type="button"
                     onClick={swapLanguages}
-                    disabled={isLanguageLoading || !sourceLanguage || !targetLanguage}
+                    disabled={isLanguageLoading || !sourceLanguage || !targetLanguage || translateText.isPending || voiceState === 'listening' || voiceState === 'processing' || ocrState === 'processing'}
                     aria-label="Swap source and target languages"
                     className="bhasha-focus absolute -top-5 left-1/2 z-10 flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-card text-primary shadow-[0_4px_10px_hsl(185_32%_17%_/_0.1)] transition-transform hover:rotate-180 hover:bg-secondary disabled:pointer-events-none disabled:opacity-50 lg:-left-5 lg:top-1/2 lg:-translate-y-1/2 lg:translate-x-0"
                     data-testid="button-swap-languages"
@@ -711,10 +790,11 @@ function Home() {
                     id="target-language"
                     value={targetLanguage}
                     onChange={(event) => {
+                      invalidateTranslation();
                       setTargetLanguage(event.target.value);
                       setInputError('');
                     }}
-                    disabled={isLanguageLoading}
+                    disabled={isLanguageLoading || voiceState === 'listening' || voiceState === 'processing' || translateText.isPending}
                     className="bhasha-focus bhasha-select h-12 w-full cursor-pointer rounded-xl border border-border bg-background px-4 pr-10 text-sm font-semibold text-foreground transition-colors hover:border-primary/55 disabled:cursor-wait disabled:opacity-60"
                     data-testid="select-target-language"
                   >
@@ -816,7 +896,7 @@ function Home() {
                 </div>
                 <button
                   type="submit"
-                  disabled={translateText.isPending || isLanguageLoading}
+                  disabled={translateText.isPending || isLanguageLoading || voiceState === 'listening' || voiceState === 'processing' || ocrState === 'processing'}
                   className="bhasha-focus inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground shadow-[4px_4px_0_hsl(35_84%_84%)] transition-all hover:-translate-y-0.5 hover:shadow-[5px_6px_0_hsl(35_84%_84%)] active:translate-y-0 active:shadow-[2px_2px_0_hsl(35_84%_84%)] disabled:cursor-wait disabled:opacity-60 disabled:hover:translate-y-0"
                   data-testid="button-translate"
                 >

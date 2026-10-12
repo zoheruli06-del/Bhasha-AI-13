@@ -96,12 +96,17 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
         extracted.map((page) => ({
           ...page,
           translatedText: "",
-          status: page.extractionError ? "error" : page.text ? "ready" : "empty",
+          status:
+            page.extractionError || page.requiresReview
+              ? "error"
+              : page.text
+                ? "ready"
+                : "empty",
         })),
       );
       if (extracted.length === 0) {
         setError("No pages were found in this document.");
-      } else if (extracted.some((page) => page.extractionError || !page.text)) {
+      } else if (extracted.some((page) => page.extractionError || page.requiresReview || !page.text)) {
         setNotice("Some pages need attention. Every page is listed below; no pages were silently skipped.");
       }
     } catch (caught) {
@@ -120,6 +125,8 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
               text,
               translatedText: "",
               extractionError: undefined,
+              requiresReview: false,
+              reviewWarning: undefined,
               status: text.trim() ? "ready" : "empty",
             }
           : page,
@@ -135,7 +142,7 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
       current.map((page) => ({
         ...page,
         translatedText: "",
-        status: page.extractionError
+        status: page.extractionError || page.requiresReview
           ? "error"
           : page.text.trim()
             ? "ready"
@@ -159,12 +166,13 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
       (page) =>
         page.text.trim() &&
         !page.extractionError &&
+        !page.requiresReview &&
         page.status !== "translated",
     );
     try {
       for (let index = 0; index < pagesToTranslate.length; index += 1) {
         const page = pagesToTranslate[index];
-        setProgress({ currentPage: index + 1, totalPages: pagesToTranslate.length, status: "Translating page" });
+        setProgress({ currentPage: page.pageNumber, totalPages: pages.length, status: "Translating page" });
         try {
           const translatedText = await translatePageText(
             page.text,
@@ -186,7 +194,7 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
           break;
         }
       }
-      failedCount += pages.filter((page) => page.extractionError).length;
+      failedCount += pages.filter((page) => page.extractionError || page.requiresReview).length;
       setNotice(
         pagesToTranslate.length === 0 && failedCount
           ? "No page could be translated yet. Review extraction errors above."
@@ -250,7 +258,7 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
           <input type="file" accept=".pdf,.txt,.md,.csv,.json,application/pdf,text/plain" disabled={processing || translating} className="sr-only" onChange={(event) => { void handleFile(event.target.files?.[0]); event.target.value = ""; }} />
         </label>
       </div>
-      {processing && <p className="mt-4 flex items-center gap-2 text-xs font-semibold text-primary"><LoaderCircle className="size-4 animate-spin" /> {progress.status || "Processing"} {progress.totalPages ? `· page ${progress.currentPage} of ${progress.totalPages}` : ""}</p>}
+      {(processing || translating) && <p className="mt-4 flex items-center gap-2 text-xs font-semibold text-primary"><LoaderCircle className="size-4 animate-spin" /> {progress.status || "Processing"} {progress.totalPages ? `· page ${progress.currentPage} of ${progress.totalPages}` : ""}</p>}
       {fileName && !processing && <p className="mt-4 text-xs font-semibold text-foreground/75">{fileName} · {pages.length} page{pages.length === 1 ? "" : "s"} found</p>}
       {notice && <p className="mt-3 text-xs font-semibold text-primary">{notice}</p>}
       {error && <p className="mt-3 text-xs font-semibold text-destructive">{error}</p>}
@@ -262,11 +270,13 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Page {page.pageNumber} {page.isScanned ? "· scanned OCR" : "· text"}</p>
                   <span className={`text-xs font-semibold ${page.status === "error" ? "text-destructive" : page.status === "translated" ? "text-primary" : "text-muted-foreground"}`}>
-                    {page.status === "translated" ? <span className="inline-flex items-center gap-1"><Check className="size-3.5" /> translated</span> : page.extractionError ? "Could not read page" : page.status === "empty" ? "No readable text" : page.status === "error" ? "Translation failed" : "Ready to review"}
+                    {page.status === "translated" ? <span className="inline-flex items-center gap-1"><Check className="size-3.5" /> translated</span> : page.requiresReview ? "OCR review required" : page.extractionError ? "Could not read page" : page.status === "empty" ? "No readable text" : page.status === "error" ? "Translation failed" : "Ready to review"}
                   </span>
                 </div>
                 <textarea value={page.text} disabled={translating} onChange={(event) => updatePageText(page.pageNumber, event.target.value)} className="bhasha-focus mt-3 min-h-20 w-full resize-y rounded-xl border border-border bg-card p-3 text-sm leading-6 disabled:opacity-60" aria-label={`Editable text for page ${page.pageNumber}`} placeholder="No text was detected on this page." />
                 {page.extractionError && <p className="mt-2 text-xs font-semibold text-destructive">{page.extractionError} You can enter text above and translate it.</p>}
+                {page.reviewWarning && <p className="mt-2 text-xs font-semibold text-destructive">{page.reviewWarning} Edit the text above to mark this page reviewed.</p>}
+                {page.ocrConfidence !== undefined && !page.reviewWarning && <p className="mt-2 text-[11px] text-muted-foreground">OCR confidence: {Math.round(page.ocrConfidence)}%</p>}
                 {page.translatedText && <div className="mt-3 rounded-xl border border-primary/25 bg-primary/[.035] p-3 text-sm leading-6 whitespace-pre-wrap">{page.translatedText}</div>}
               </div>
             ))}

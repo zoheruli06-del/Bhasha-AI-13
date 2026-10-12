@@ -16,6 +16,14 @@ const ocrLanguages: Record<string, string> = {
   zh: "chi_sim",
 };
 
+export const maxImageBytes = 15 * 1024 * 1024;
+export const ocrReviewConfidence = 55;
+
+export type OcrResult = {
+  text: string;
+  confidence: number;
+};
+
 export type OcrProgress = {
   status: string;
   progress: number;
@@ -42,8 +50,17 @@ async function prepareOcrImage(file: OcrSource): Promise<OcrSource> {
     return file;
   }
 
+  let bitmap: ImageBitmap;
   try {
-    const bitmap = await createImageBitmap(file);
+    bitmap = await createImageBitmap(file);
+  } catch {
+    return file;
+  }
+
+  try {
+    if (bitmap.width * bitmap.height > 40_000_000) {
+      throw new Error("This image has too many pixels to process safely. Choose a smaller image.");
+    }
     const longestSide = Math.max(bitmap.width, bitmap.height);
     const scale = Math.min(1.5, 2600 / Math.max(longestSide, 1));
     const canvas = document.createElement("canvas");
@@ -51,7 +68,6 @@ async function prepareOcrImage(file: OcrSource): Promise<OcrSource> {
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const context = canvas.getContext("2d");
     if (!context) {
-      bitmap.close();
       return file;
     }
 
@@ -59,10 +75,9 @@ async function prepareOcrImage(file: OcrSource): Promise<OcrSource> {
     context.imageSmoothingQuality = "high";
     context.filter = "grayscale(1) contrast(1.12)";
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
     return canvas;
-  } catch {
-    return file;
+  } finally {
+    bitmap.close();
   }
 }
 
@@ -70,7 +85,11 @@ export async function extractTextFromImageSource(
   source: OcrSource,
   languageCode: string,
   onProgress: (progress: OcrProgress) => void,
-): Promise<string> {
+): Promise<OcrResult> {
+  if ("size" in source && source.size > maxImageBytes) {
+    throw new Error("This image is too large. Choose an image smaller than 15 MB.");
+  }
+
   const language = ocrLanguages[languageCode];
   if (!language) {
     throw new Error("OCR is not available for the selected source language.");
@@ -96,7 +115,12 @@ export async function extractTextFromImageSource(
     });
     const image = await prepareOcrImage(source);
     const result = await worker.recognize(image);
-    return cleanOcrText(result.data.text);
+    return {
+      text: cleanOcrText(result.data.text),
+      confidence: Number.isFinite(result.data.confidence)
+        ? Math.max(0, Math.min(100, result.data.confidence))
+        : 0,
+    };
   } finally {
     await worker.terminate();
   }
@@ -106,6 +130,6 @@ export async function extractTextFromImage(
   file: File,
   languageCode: string,
   onProgress: (progress: OcrProgress) => void,
-): Promise<string> {
+): Promise<OcrResult> {
   return extractTextFromImageSource(file, languageCode, onProgress);
 }

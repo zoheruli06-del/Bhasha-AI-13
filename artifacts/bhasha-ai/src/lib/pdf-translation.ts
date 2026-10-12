@@ -1,4 +1,7 @@
-import { extractTextFromImageSource } from "@/lib/image-ocr";
+import {
+  extractTextFromImageSource,
+  ocrReviewConfidence,
+} from "@/lib/image-ocr";
 import { extractOrderedPdfText } from "@/lib/pdf-text-layout";
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
@@ -7,6 +10,9 @@ export type DocumentPage = {
   text: string;
   isScanned: boolean;
   extractionError?: string;
+  ocrConfidence?: number;
+  requiresReview?: boolean;
+  reviewWarning?: string;
 };
 
 export type DocumentProgress = {
@@ -42,10 +48,10 @@ export async function extractDocumentPages(
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(await file.arrayBuffer()),
   });
-  const document = await loadingTask.promise;
   const pages: DocumentPage[] = [];
 
   try {
+    const document = await loadingTask.promise;
     if (document.numPages > maxDocumentPages) {
       throw new Error(`This PDF has more than ${maxDocumentPages} pages. Split it into smaller files and try again.`);
     }
@@ -100,7 +106,7 @@ export async function extractDocumentPages(
           status: "Scanning page",
         });
         try {
-          const scannedText = await extractTextFromImageSource(
+          const ocrResult = await extractTextFromImageSource(
             canvas,
             sourceLanguage,
             ({ progress }) => {
@@ -111,26 +117,40 @@ export async function extractDocumentPages(
               });
             },
           );
+          const scannedText = ocrResult.text;
+          const extractedText = scannedText.trim() ? scannedText : text;
+          const requiresReview =
+            Boolean(scannedText.trim()) &&
+            ocrResult.confidence < ocrReviewConfidence;
           pages.push({
             pageNumber,
-            text:
-              scannedText.length >= text.length ? scannedText : text,
+            text: extractedText,
             isScanned: true,
-            ...(scannedText || text
-              ? {}
-              : { extractionError: "No readable text was detected on this page." }),
+            ocrConfidence: ocrResult.confidence,
+            ...(requiresReview
+              ? {
+                  requiresReview: true,
+                  reviewWarning: `OCR confidence is low (${Math.round(ocrResult.confidence)}%). Review and correct this page before translating.`,
+                }
+              : {}),
+            ...(!extractedText.trim()
+              ? { extractionError: "No readable text was detected on this page." }
+              : {}),
           });
         } finally {
           canvas.width = 1;
           canvas.height = 1;
           page.cleanup();
         }
-      } catch {
+      } catch (error) {
         pages.push({
           pageNumber,
           text: "",
           isScanned: true,
-          extractionError: "This page could not be read. It has not been skipped.",
+          extractionError:
+            error instanceof Error
+              ? `${error.message} This page has not been skipped.`
+              : "This page could not be read. It has not been skipped.",
         });
       }
     }
