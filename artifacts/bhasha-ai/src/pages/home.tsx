@@ -41,8 +41,11 @@ import {
   getSpeechLocale,
   getSpeechRecognition,
   getSpeechSynthesisVoice,
+  speechErrorMessage,
 } from '@/lib/browser-speech';
 import { extractTextFromImage } from '@/lib/image-ocr';
+import { ConversationMode } from '@/components/conversation-mode';
+import { DocumentTranslator } from '@/components/document-translator';
 
 type TranslationForm = {
   text: string;
@@ -80,22 +83,6 @@ function errorMessage(error: unknown, fallback: string) {
 function languageLabel(language: TranslationLanguage | undefined, code: string) {
   if (!language) return code || 'Choose language';
   return `${language.name} · ${language.nativeName}`;
-}
-
-function speechErrorMessage(code: string) {
-  if (code === 'not-allowed' || code === 'service-not-allowed') {
-    return 'Microphone permission was denied. Allow microphone access in your browser settings and try again.';
-  }
-  if (code === 'no-speech') {
-    return 'No speech was detected. Try speaking closer to the microphone.';
-  }
-  if (code === 'audio-capture') {
-    return 'No microphone is available. Check your device microphone and try again.';
-  }
-  if (code === 'language-not-supported') {
-    return 'Voice input is not available for the selected source language on this device.';
-  }
-  return 'Voice input could not start. Check microphone access and try again.';
 }
 
 function Home() {
@@ -229,22 +216,17 @@ function Home() {
     setVoiceState('processing');
 
     recognition.continuous = false;
-    recognition.interimResults = true;
+    recognition.interimResults = false;
     recognition.lang = getSpeechLocale(sourceAtStart);
     recognition.onstart = () => setVoiceState('listening');
     recognition.onresult = (event) => {
-      let interimTranscript = '';
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        const transcript = event.results[index][0]?.transcript ?? '';
         if (event.results[index].isFinal) {
-          finalTranscript += transcript;
-        } else {
-          interimTranscript += transcript;
+          finalTranscript += event.results[index][0]?.transcript ?? '';
         }
       }
-      const liveTranscript = `${finalTranscript}${interimTranscript}`.trim();
-      if (liveTranscript) {
-        form.setValue('text', liveTranscript, { shouldDirty: true });
+      if (finalTranscript.trim()) {
+        form.setValue('text', finalTranscript.trim(), { shouldDirty: true });
       }
     };
     recognition.onerror = (event) => {
@@ -361,7 +343,6 @@ function Home() {
         setOcrText(recognizedText);
         setOcrState('idle');
         form.setValue('text', recognizedText, { shouldDirty: true });
-        translateDraft(recognizedText);
       })
       .catch((error: unknown) => {
         setOcrState('error');
@@ -560,6 +541,7 @@ function Home() {
                     aria-label="Text to translate"
                     onChange={(event) => {
                       form.setValue('text', event.target.value, { shouldDirty: true });
+                      if (ocrFileName) setOcrText(event.target.value);
                       if (inputError) setInputError('');
                     }}
                     className="bhasha-textarea mt-5 w-full resize-none rounded-xl border-0 bg-transparent py-2 text-[17px] leading-8 text-foreground placeholder:text-muted-foreground/60 sm:text-[18px]"
@@ -673,6 +655,21 @@ function Home() {
                       <p className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap text-xs leading-5 text-foreground/80">
                         {ocrText}
                       </p>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] leading-4 text-muted-foreground">
+                          Review and correct the text above before translating.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => translateDraft(text)}
+                          disabled={translateText.isPending || !text.trim()}
+                          className="bhasha-focus inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-primary/20 bg-primary/[.06] px-2.5 py-1.5 text-[11px] font-bold text-primary disabled:opacity-50"
+                          data-testid="button-translate-reviewed-ocr"
+                        >
+                          Translate reviewed text
+                          <Send className="size-3" />
+                        </button>
+                      </div>
                     </div>
                   )}
                   <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
@@ -924,6 +921,9 @@ function Home() {
             )}
           </aside>
         </section>
+
+        <DocumentTranslator languages={languages} />
+        <ConversationMode languages={languages} />
 
         <footer className="mt-14 flex flex-col gap-2 border-t border-border/70 py-5 text-[11px] leading-5 text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
           <p>Language is a bridge. Bhasha helps you cross it.</p>

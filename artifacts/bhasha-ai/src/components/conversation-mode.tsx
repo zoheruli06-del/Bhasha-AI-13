@@ -6,8 +6,9 @@ import {
   type BrowserSpeechRecognition,
   getSpeechLocale,
   getSpeechRecognition,
+  getSpeechSynthesisVoice,
+  speechErrorMessage,
 } from "@/lib/browser-speech";
-import { detectLanguage } from "@/lib/language-detection";
 
 type ConversationModeProps = {
   languages: TranslationLanguage[];
@@ -35,9 +36,15 @@ function speak(text: string, language: string, onError: (message: string) => voi
     onError("Voice playback is not available on this device.");
     return;
   }
+  const voice = getSpeechSynthesisVoice(language);
+  if (!voice) {
+    onError(`Speech playback for ${language} is not available on this device. You can still read the translation.`);
+    return;
+  }
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = getSpeechLocale(language);
+  utterance.voice = voice;
   utterance.onerror = () => onError("The translated voice could not be played.");
   window.speechSynthesis.speak(utterance);
 }
@@ -49,6 +56,8 @@ export function ConversationMode({ languages }: ConversationModeProps) {
   const [bState, setBState] = useState<SpeakerState>(initialSpeakerState);
   const recognitionRef = useRef<{ speaker: Speaker; recognition: BrowserSpeechRecognition } | null>(null);
   const translateText = useTranslateText();
+  const isConversationBusy =
+    translateText.isPending || aState.isListening || bState.isListening;
 
   const getState = (speaker: Speaker) => (speaker === "a" ? aState : bState);
   const setState = (speaker: Speaker, update: (state: SpeakerState) => SpeakerState) => {
@@ -59,16 +68,6 @@ export function ConversationMode({ languages }: ConversationModeProps) {
   const translateSpeaker = (speaker: Speaker, transcript: string) => {
     const sourceLanguage = speaker === "a" ? aLanguage : bLanguage;
     const targetLanguage = speaker === "a" ? bLanguage : aLanguage;
-    const detected = detectLanguage(transcript);
-    const detectedMatches = detected.confidence === "high" ? detected.code === sourceLanguage : true;
-    if (!detectedMatches) {
-      setState(speaker, (state) => ({
-        ...state,
-        error: `The speech sounds like ${detected.label}, but this speaker is set to ${sourceLanguage}. Check the language before trying again.`,
-        isTranslating: false,
-      }));
-      return;
-    }
     setState(speaker, (state) => ({ ...state, text: transcript, isTranslating: true, error: "" }));
     translateText.mutate(
       {
@@ -95,7 +94,14 @@ export function ConversationMode({ languages }: ConversationModeProps) {
   };
 
   const startListening = (speaker: Speaker) => {
-    if (recognitionRef.current) return;
+    if (recognitionRef.current || translateText.isPending) return;
+    if (aLanguage === bLanguage) {
+      setState(speaker, (state) => ({
+        ...state,
+        error: "Choose two different languages before starting a conversation.",
+      }));
+      return;
+    }
     const recognition = getSpeechRecognition();
     if (!recognition) {
       setState(speaker, (state) => ({ ...state, error: "Voice input is not available in this browser." }));
@@ -103,6 +109,8 @@ export function ConversationMode({ languages }: ConversationModeProps) {
     }
     const sourceLanguage = speaker === "a" ? aLanguage : bLanguage;
     let finalTranscript = "";
+    let hadRecognitionError = false;
+    let handledEnd = false;
     recognition.continuous = false;
     recognition.interimResults = false;
     recognition.lang = getSpeechLocale(sourceLanguage);
@@ -117,18 +125,34 @@ export function ConversationMode({ languages }: ConversationModeProps) {
         }
       }
     };
-    recognition.onerror = () => {
+    recognition.onerror = (event) => {
+      hadRecognitionError = true;
       recognitionRef.current = null;
-      setState(speaker, (state) => ({ ...state, isListening: false, error: "Speech was not captured. Check microphone access and try again." }));
+      setState(speaker, (state) => ({
+        ...state,
+        isListening: false,
+        error: speechErrorMessage(event.error),
+      }));
     };
     recognition.onend = () => {
+      if (handledEnd) return;
+      handledEnd = true;
       recognitionRef.current = null;
       setState(speaker, (state) => ({ ...state, isListening: false }));
+      if (hadRecognitionError) return;
       const transcript = finalTranscript.trim();
       if (transcript) translateSpeaker(speaker, transcript);
       else setState(speaker, (state) => ({ ...state, error: "No clear speech was captured. Try again." }));
     };
     try {
+      recognitionRef.current = { speaker, recognition };
+      window.speechSynthesis?.cancel();
+      setState(speaker, (state) => ({
+        ...state,
+        text: "",
+        translation: "",
+        error: "",
+      }));
       recognition.start();
     } catch {
       recognitionRef.current = null;
@@ -153,16 +177,19 @@ export function ConversationMode({ languages }: ConversationModeProps) {
     const sourceLanguage = isA ? aLanguage : bLanguage;
     const targetLanguage = isA ? bLanguage : aLanguage;
     const setLanguage = isA ? setALanguage : setBLanguage;
+    const otherState = isA ? bState : aState;
+    const isBusy = translateText.isPending || otherState.isListening;
     return (
       <div className="rounded-2xl border border-border/80 bg-background/60 p-4" data-testid={`conversation-speaker-${speaker}`}>
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Person {isA ? "A" : "B"}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{isA ? "Speaks" : "Replies in"} {languages.find((language) => language.code === sourceLanguage)?.nativeName ?? sourceLanguage}</p>
+            <p className="mt-1 text-xs text-muted-foreground">Speaks in {languages.find((language) => language.code === sourceLanguage)?.nativeName ?? sourceLanguage}</p>
           </div>
           <select
             value={sourceLanguage}
             onChange={(event) => setLanguage(event.target.value)}
+            disabled={isConversationBusy}
             className="bhasha-focus h-9 rounded-lg border border-border bg-card px-2 text-xs font-semibold"
             aria-label={`Person ${isA ? "A" : "B"} language`}
           >
@@ -173,7 +200,7 @@ export function ConversationMode({ languages }: ConversationModeProps) {
         <div className="mt-3 min-h-16 rounded-xl border border-border bg-card p-3 text-sm whitespace-pre-wrap">{state.text || "No sentence captured yet."}</div>
         <div className="mt-3 min-h-16 rounded-xl border border-primary/25 bg-primary/[.035] p-3 text-sm whitespace-pre-wrap">{state.isTranslating ? <LoaderCircle className="size-4 animate-spin text-primary" /> : state.translation || "The translated sentence will appear here."}</div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" onClick={() => state.isListening ? stopListening() : startListening(speaker)} className="bhasha-focus inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/20 bg-primary/[.06] px-3 py-2 text-xs font-bold text-primary">
+          <button type="button" onClick={() => state.isListening ? stopListening() : startListening(speaker)} disabled={isBusy && !state.isListening} className="bhasha-focus inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/20 bg-primary/[.06] px-3 py-2 text-xs font-bold text-primary disabled:cursor-wait disabled:opacity-50">
             {state.isListening ? <Square className="size-3.5 fill-current" /> : <Mic className="size-3.5" />}
             {state.isListening ? "Stop" : "Speak"}
           </button>
@@ -194,7 +221,7 @@ export function ConversationMode({ languages }: ConversationModeProps) {
           <h2 className="bhasha-display mt-1 text-2xl font-bold">Two people, two languages</h2>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">Each microphone captures one final sentence, translates it once, and keeps the two speakers separate.</p>
         </div>
-        <button type="button" onClick={swapLanguages} className="bhasha-focus inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/20 bg-primary/[.06] px-3 py-2 text-xs font-bold text-primary" data-testid="button-conversation-swap">
+        <button type="button" onClick={swapLanguages} disabled={isConversationBusy} className="bhasha-focus inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/20 bg-primary/[.06] px-3 py-2 text-xs font-bold text-primary disabled:opacity-50" data-testid="button-conversation-swap">
           <ArrowLeftRight className="size-3.5" /> Swap languages
         </button>
       </div>

@@ -1,9 +1,12 @@
 import { extractTextFromImageSource } from "@/lib/image-ocr";
+import { extractOrderedPdfText } from "@/lib/pdf-text-layout";
+import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 export type DocumentPage = {
   pageNumber: number;
   text: string;
   isScanned: boolean;
+  extractionError?: string;
 };
 
 export type DocumentProgress = {
@@ -13,6 +16,8 @@ export type DocumentProgress = {
 };
 
 const maxDocumentBytes = 15 * 1024 * 1024;
+const maxDocumentPages = 100;
+const maxScannedPagePixels = 18_000_000;
 
 export async function extractDocumentPages(
   file: File,
@@ -32,64 +37,105 @@ export async function extractDocumentPages(
     throw new Error("Choose a PDF or a plain-text document.");
   }
 
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
-    import.meta.url,
-  ).toString();
-  const document = await pdfjs.getDocument({
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(await file.arrayBuffer()),
-  }).promise;
+  });
+  const document = await loadingTask.promise;
   const pages: DocumentPage[] = [];
 
-  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-    onProgress({
-      currentPage: pageNumber,
-      totalPages: document.numPages,
-      status: "Reading page",
-    });
-    const page = await document.getPage(pageNumber);
-    const content = await page.getTextContent();
-    const text = content.items
-      .map((item) => ("str" in item ? item.str : ""))
-      .join(" ")
-      .replace(/\s+/gu, " ")
-      .trim();
-
-    if (text.length >= 3) {
-      pages.push({ pageNumber, text, isScanned: false });
-      continue;
+  try {
+    if (document.numPages > maxDocumentPages) {
+      throw new Error(`This PDF has more than ${maxDocumentPages} pages. Split it into smaller files and try again.`);
     }
 
-    const viewport = page.getViewport({ scale: 1.7 });
-    const canvas = window.document.createElement("canvas");
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    const context = canvas.getContext("2d");
-    if (!context) {
-      pages.push({ pageNumber, text: "", isScanned: true });
-      continue;
-    }
-    await page.render({ canvas, canvasContext: context, viewport }).promise;
-    onProgress({
-      currentPage: pageNumber,
-      totalPages: document.numPages,
-      status: "Scanning page",
-    });
-    const scannedText = await extractTextFromImageSource(
-      canvas,
-      sourceLanguage,
-      ({ progress }) => {
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
+      onProgress({
+        currentPage: pageNumber,
+        totalPages: document.numPages,
+        status: "Reading page",
+      });
+      try {
+        const page = await document.getPage(pageNumber);
+        const content = await page.getTextContent();
+        const text = extractOrderedPdfText(content.items);
+        const hasSubstantialText = text.replace(/\s/gu, "").length >= 3;
+
+        if (hasSubstantialText) {
+          pages.push({ pageNumber, text, isScanned: false });
+          page.cleanup();
+          continue;
+        }
+
+        const viewport = page.getViewport({ scale: 1.7 });
+        if (viewport.width * viewport.height > maxScannedPagePixels) {
+          pages.push({
+            pageNumber,
+            text,
+            isScanned: true,
+            extractionError: "This scanned page is too large to process safely. Split or resize the PDF and try again.",
+          });
+          page.cleanup();
+          continue;
+        }
+        const canvas = window.document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext("2d");
+        if (!context) {
+          pages.push({
+            pageNumber,
+            text,
+            isScanned: true,
+            extractionError: "This page could not be prepared for text recognition.",
+          });
+          page.cleanup();
+          continue;
+        }
+        await page.render({ canvas, canvasContext: context, viewport }).promise;
         onProgress({
           currentPage: pageNumber,
           totalPages: document.numPages,
-          status: `Scanning page ${Math.round(progress * 100)}%`,
+          status: "Scanning page",
         });
-      },
-    );
-    pages.push({ pageNumber, text: scannedText, isScanned: true });
-    canvas.width = 1;
-    canvas.height = 1;
+        try {
+          const scannedText = await extractTextFromImageSource(
+            canvas,
+            sourceLanguage,
+            ({ progress }) => {
+              onProgress({
+                currentPage: pageNumber,
+                totalPages: document.numPages,
+                status: `Scanning page ${Math.round(progress * 100)}%`,
+              });
+            },
+          );
+          pages.push({
+            pageNumber,
+            text:
+              scannedText.length >= text.length ? scannedText : text,
+            isScanned: true,
+            ...(scannedText || text
+              ? {}
+              : { extractionError: "No readable text was detected on this page." }),
+          });
+        } finally {
+          canvas.width = 1;
+          canvas.height = 1;
+          page.cleanup();
+        }
+      } catch {
+        pages.push({
+          pageNumber,
+          text: "",
+          isScanned: true,
+          extractionError: "This page could not be read. It has not been skipped.",
+        });
+      }
+    }
+  } finally {
+    await loadingTask.destroy();
   }
 
   return pages;

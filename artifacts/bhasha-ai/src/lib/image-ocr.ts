@@ -16,39 +16,28 @@ const ocrLanguages: Record<string, string> = {
   zh: "chi_sim",
 };
 
-const internalTokenPattern =
-  /\bBHASHA[\s_-]*(?:TOKEN|টোকেন)[\s_-]*\d+\b/giu;
-const internalMetadataLinePattern =
-  /^\s*(?:timestamp|created[_\s-]?at|updated[_\s-]?at|request[_\s-]?id|job[_\s-]?id|progress|confidence|metadata|debug)\s*[:=]/iu;
-const machineTimestampPattern =
-  /^\s*\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s*$/u;
-
 export type OcrProgress = {
   status: string;
   progress: number;
 };
 
 export function cleanOcrText(text: string): string {
-  return text
+  const cleanedLines = text
     .replace(/\u0000/g, "")
-    .replace(internalTokenPattern, "")
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .filter(
-      (line) =>
-        !internalMetadataLinePattern.test(line) &&
-        !machineTimestampPattern.test(line),
-    )
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
-    .filter(Boolean)
-    .join("\n")
-    .trim();
+    .filter((line, index, lines) => line.length > 0 || (index > 0 && lines[index - 1].length > 0));
+
+  return cleanedLines.join("\n").trim();
 }
 
 type OcrSource = File | HTMLCanvasElement;
 
 async function prepareOcrImage(file: OcrSource): Promise<OcrSource> {
-  if (file instanceof HTMLCanvasElement) return file;
+  if (typeof HTMLCanvasElement !== "undefined" && file instanceof HTMLCanvasElement) {
+    return file;
+  }
   if (typeof createImageBitmap !== "function" || typeof document === "undefined") {
     return file;
   }
@@ -99,7 +88,9 @@ export async function extractTextFromImageSource(
 
   try {
     await worker.setParameters({
-      tessedit_pageseg_mode: "11" as Tesseract.PSM,
+      // PSM 6 reads a regular text block in line order. Sparse-text mode 11
+      // frequently shuffled packaging labels and split words into fragments.
+      tessedit_pageseg_mode: "6" as Tesseract.PSM,
       preserve_interword_spaces: "1",
       user_defined_dpi: "300",
     });

@@ -52,6 +52,22 @@ const speechLocales: Record<string, string> = {
   zh: "zh-CN",
 };
 
+export function speechErrorMessage(code: string): string {
+  if (code === "not-allowed" || code === "service-not-allowed") {
+    return "Microphone permission was denied. Allow microphone access in your browser settings and try again.";
+  }
+  if (code === "no-speech") {
+    return "No speech was detected. Try speaking closer to the microphone.";
+  }
+  if (code === "audio-capture") {
+    return "No microphone is available. Check your device microphone and try again.";
+  }
+  if (code === "language-not-supported") {
+    return "Voice input is not available for the selected source language on this device.";
+  }
+  return "Voice input could not start. Check microphone access and try again.";
+}
+
 export function getSpeechLocale(languageCode: string): string {
   return speechLocales[languageCode] ?? languageCode;
 }
