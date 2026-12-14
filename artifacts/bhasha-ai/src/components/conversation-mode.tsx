@@ -191,7 +191,7 @@ export function ConversationMode({ languages }: ConversationModeProps) {
         }
         const utterance = new SpeechSynthesisUtterance(state.translation);
         utterance.lang = getSpeechLocale(language);
-        utterance.voice = voice;
+        if (voice) utterance.voice = voice;
         utterance.onerror = () => {
           if (requestVersion === speechRequestVersionRef.current) {
             setState(speaker, (current) => ({ ...current, error: "The translated voice could not be played." }));
