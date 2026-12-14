@@ -241,6 +241,8 @@ export const translateText = async (translationInput: TranslationInput, options?
     detectedSourceLanguage: src,
     sourceLanguage: src,
     targetLanguage: tgt,
+    characterCount: text.length,
+    model: "Bhasha AI",
   } as TranslationResult;
 }
 
