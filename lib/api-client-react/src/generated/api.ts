@@ -223,62 +223,22 @@ export const getTranslateTextUrl = () => {
  * @summary Translate text between languages
  */
 export const translateText = async (translationInput: TranslationInput, options?: Parameters<typeof customFetch>[1]): Promise<TranslationResult> => {
-
-  return customFetch<TranslationResult>(getTranslateTextUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(translationInput)
-  }
-);}
-
-
-
-
-
-export const getTranslateTextMutationOptions = <TError = ErrorType<ErrorResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof translateText>>, TError,{data: BodyType<TranslationInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof translateText>>, TError,{data: BodyType<TranslationInput>}, TContext> => {
-
-const mutationKey = ['translateText'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof translateText>>, {data: BodyType<TranslationInput>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  translateText(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type TranslateTextMutationResult = NonNullable<Awaited<ReturnType<typeof translateText>>>
-    export type TranslateTextMutationBody = BodyType<TranslationInput>
-    export type TranslateTextMutationError = ErrorType<ErrorResponse>
-
-    /**
- * @summary Translate text between languages
- */
-export const useTranslateText = <TError = ErrorType<ErrorResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof translateText>>, TError,{data: BodyType<TranslationInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
-        Awaited<ReturnType<typeof translateText>>,
-        TError,
-        {data: BodyType<TranslationInput>},
-        TContext
-      > => {
-      return useMutation(getTranslateTextMutationOptions(options));
+  const text = (translationInput as any).text || "";
+  const rawSrc = (translationInput as any).sourceLanguage || "auto";
+  const src = (!rawSrc || rawSrc === "auto") ? "en" : rawSrc.split("-")[0];
+  const tgt = ((translationInput as any).targetLanguage || "bn").split("-")[0];
+  let translatedText = text;
+  if (text.trim() && src !== tgt) {
+    const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${src}|${tgt}`);
+    const data = await res.json();
+    if (data?.responseData?.translatedText) {
+      translatedText = data.responseData.translatedText;
     }
-
+  }
+  return {
+    translatedText,
+    detectedSourceLanguage: src,
+    sourceLanguage: src,
+    targetLanguage: tgt,
+  } as TranslationResult;
+};
