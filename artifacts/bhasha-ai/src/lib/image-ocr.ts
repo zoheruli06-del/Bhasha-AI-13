@@ -1,3 +1,23 @@
+
+const preprocessImage = (file: File): Promise<string> => {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      const scale = Math.max(2, 1600 / Math.max(img.width, img.height));
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.filter = "grayscale(100%) contrast(160%) brightness(105%)";
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      }
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.src = URL.createObjectURL(file);
+  });
+};
+
 import type Tesseract from "tesseract.js";
 
 const ocrLanguages: Record<string, string> = {
@@ -114,7 +134,7 @@ export async function extractTextFromImageSource(
       user_defined_dpi: "300",
     });
     const image = await prepareOcrImage(source);
-    const result = await worker.recognize(image);
+    const result = await worker.recognize(await preprocessImage(image));
     return {
       text: cleanOcrText(result.data.text),
       confidence: Number.isFinite(result.data.confidence)
