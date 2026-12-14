@@ -224,14 +224,25 @@ export const getTranslateTextUrl = () => {
  */
 export const translateText = async (translationInput: TranslationInput, options?: Parameters<typeof customFetch>[1]): Promise<TranslationResult> => {
 
-  return customFetch<TranslationResult>(getTranslateTextUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(translationInput)
+  const text = (translationInput as any).text || "";
+  const rawSrc = (translationInput as any).sourceLanguage || "auto";
+  const src = (!rawSrc || rawSrc === "auto") ? "en" : rawSrc.split("-")[0];
+  const tgt = ((translationInput as any).targetLanguage || "bn").split("-")[0];
+  let translatedText = text;
+  if (text.trim() && src !== tgt) {
+    const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${src}|${tgt}`);
+    const data = await res.json();
+    if (data?.responseData?.translatedText) {
+      translatedText = data.responseData.translatedText;
+    }
   }
-);}
+  return {
+    translatedText,
+    detectedSourceLanguage: src,
+    sourceLanguage: src,
+    targetLanguage: tgt,
+  } as TranslationResult;
+}
 
 
 
