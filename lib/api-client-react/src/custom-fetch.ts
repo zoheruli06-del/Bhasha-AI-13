@@ -15,7 +15,7 @@ const translateBackendSafe = async (urlOrQ: any, _sl?: any, _tl?: any): Promise<
       }
     }
     if (!q.trim()) return null;
-    const gUrl = `https://googleapis.com{encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
+    const gUrl = `https://googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
     const r = await fetch(gUrl);
     if (!r.ok) return null;
     const d = await r.json();
