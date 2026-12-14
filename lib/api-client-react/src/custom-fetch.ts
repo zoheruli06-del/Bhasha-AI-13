@@ -1,8 +1,22 @@
 
-const translateBackendSafe = async (q: string, sl: string, tl: string): Promise<string | null> => {
+const translateBackendSafe = async (urlOrQ: any, _sl?: any, _tl?: any): Promise<string | null> => {
   try {
-    const url = `https://googleapis.com{sl || "auto"}&tl=${tl || "bn"}&dt=t&q=${encodeURIComponent(q)}`;
-    const r = await fetch(url);
+    let q = String(urlOrQ || "");
+    let sl = "auto";
+    let tl = "bn";
+    if (q.includes("mymemory.translated.net")) {
+      const u = new URL(q);
+      q = u.searchParams.get("q") || "";
+      const lp = u.searchParams.get("langpair") || "";
+      if (lp.includes("|")) {
+        const parts = lp.split("|");
+        sl = parts[0] || "auto";
+        tl = parts[1] || "bn";
+      }
+    }
+    if (!q.trim()) return null;
+    const gUrl = `https://googleapis.com{encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
+    const r = await fetch(gUrl);
     if (!r.ok) return null;
     const d = await r.json();
     return Array.isArray(d) && Array.isArray(d[0]) ? d[0].map((x: any) => x[0]).join("") : null;

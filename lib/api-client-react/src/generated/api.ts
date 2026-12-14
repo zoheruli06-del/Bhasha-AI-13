@@ -1,8 +1,22 @@
 
-const translateBackendSafe = async (q: string, sl: string, tl: string): Promise<string | null> => {
+const translateBackendSafe = async (urlOrQ: any, _sl?: any, _tl?: any): Promise<string | null> => {
   try {
-    const url = `https://googleapis.com{sl || "auto"}&tl=${tl || "bn"}&dt=t&q=${encodeURIComponent(q)}`;
-    const r = await fetch(url);
+    let q = String(urlOrQ || "");
+    let sl = "auto";
+    let tl = "bn";
+    if (q.includes("mymemory.translated.net")) {
+      const u = new URL(q);
+      q = u.searchParams.get("q") || "";
+      const lp = u.searchParams.get("langpair") || "";
+      if (lp.includes("|")) {
+        const parts = lp.split("|");
+        sl = parts[0] || "auto";
+        tl = parts[1] || "bn";
+      }
+    }
+    if (!q.trim()) return null;
+    const gUrl = `https://googleapis.com{encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
+    const r = await fetch(gUrl);
     if (!r.ok) return null;
     const d = await r.json();
     return Array.isArray(d) && Array.isArray(d[0]) ? d[0].map((x: any) => x[0]).join("") : null;
@@ -241,7 +255,7 @@ export const translateText = async (translationInput: TranslationInput, options?
   const tgt = ((translationInput as any).targetLanguage || "bn").split("-")[0];
   let translatedText = text;
   if (text.trim() && src !== tgt) {
-    const res = (await translateBackendSafe(text, sourceLang, targetLang)) ? { ok: true, json: async () => ({ responseData: { translatedText: await translateBackendSafe(text, sourceLang, targetLang) } }) } as any : await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${src}|${tgt}`);
+    const res = (await (async () => { const t = await translateBackendSafe(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480); return t ? ({ ok: true, json: async () => ({ responseData: { translatedText: t } }) } as any) : await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480); })()))}&langpair=${src}|${tgt}`);
     const data = await res.json();
     if (data?.responseData?.translatedText) {
       translatedText = data.responseData.translatedText;
