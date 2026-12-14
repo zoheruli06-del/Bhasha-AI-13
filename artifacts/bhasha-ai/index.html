@@ -124,5 +124,63 @@
   }
 </script>
 
+<!-- BHASHA_LIMIT_SYSTEM_START -->
+<script>
+(function() {
+  const DAILY_LIMIT = 10;     // দর্শকদের জন্য দিনে সর্বোচ্চ ১০টি অনুবাদ ফ্রি
+  const MONTHLY_PDF_LIMIT = 1; // দর্শকদের জন্য মাসে মাত্র ১টি PDF ফ্রি
+
+  function getUsage() {
+    const today = new Date().toISOString().slice(0, 10);
+    const month = today.slice(0, 7);
+    let data = JSON.parse(localStorage.getItem("bhasha_user_quota") || "{}");
+    if (data.date !== today) { data.date = today; data.dailyCount = 0; }
+    if (data.month !== month) { data.month = month; data.pdfCount = 0; }
+    return data;
+  }
+
+  function saveUsage(data) {
+    localStorage.setItem("bhasha_user_quota", JSON.stringify(data));
+  }
+
+  // অনুবাদ বাটনে ক্লিক করলে দৈনিক ১০টির সীমা চেক করা
+  document.addEventListener("click", function(e) {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const txt = (btn.innerText || "").toLowerCase();
+    if (txt.includes("translate") || txt.includes("অনুবাদ")) {
+      let u = getUsage();
+      if (u.dailyCount >= DAILY_LIMIT) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        alert("⚠️ আপনার আজকের ফ্রি সীমা (১০টি অনুবাদ) শেষ হয়ে গেছে!\n\nআরও অনুবাদ করতে আগামীকাল আবার চেষ্টা করুন অথবা প্রিমিয়াম প্ল্যান নিন।");
+        return false;
+      }
+      u.dailyCount += 1;
+      saveUsage(u);
+    }
+  }, true);
+
+  // PDF আপলোড করলে মাসে ১টির সীমা চেক করা
+  document.addEventListener("change", function(e) {
+    if (e.target && e.target.type === "file") {
+      const file = e.target.files && e.target.files[0];
+      if (file && (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"))) {
+        let u = getUsage();
+        if (u.pdfCount >= MONTHLY_PDF_LIMIT) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          e.target.value = "";
+          alert("📄 আপনার এই মাসের ফ্রি PDF সীমা (১টি ফাইল) শেষ হয়ে গেছে!\n\nআরও PDF অনুবাদ করতে প্রিমিয়াম প্ল্যান প্রয়োজন।");
+          return false;
+        }
+        u.pdfCount += 1;
+        saveUsage(u);
+      }
+    }
+  }, true);
+})();
+</script>
+<!-- BHASHA_LIMIT_SYSTEM_END -->
 </body>
 </html>

@@ -1,3 +1,14 @@
+
+const translateBackendSafe = async (q: string, sl: string, tl: string): Promise<string | null> => {
+  try {
+    const url = `https://googleapis.com{sl || "auto"}&tl=${tl || "bn"}&dt=t&q=${encodeURIComponent(q)}`;
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const d = await r.json();
+    return Array.isArray(d) && Array.isArray(d[0]) ? d[0].map((x: any) => x[0]).join("") : null;
+  } catch { return null; }
+};
+
 export type CustomFetchOptions = RequestInit & { data?: unknown; };
 
 async function freeTranslate(text: string, sourceLang: string, targetLang: string): Promise<string> {
@@ -6,7 +17,7 @@ async function freeTranslate(text: string, sourceLang: string, targetLang: strin
   const tgt = (targetLang || "bn").split("-")[0];
   if (src === tgt) return text;
   try {
-    const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${src}|${tgt}`);
+    const res = (await translateBackendSafe((typeof text !== \"undefined\" ? text : (typeof q !== \"undefined\" ? q : \"\")), (typeof sourceLang !== \"undefined\" ? sourceLang : \"auto\"), (typeof targetLang !== \"undefined\" ? targetLang : (typeof target !== \"undefined\" ? target : \"bn\")))) ? { ok: true, json: async () => ({ responseData: { translatedText: await translateBackendSafe((typeof text !== \"undefined\" ? text : (typeof q !== \"undefined\" ? q : \"\")), (typeof sourceLang !== \"undefined\" ? sourceLang : \"auto\"), (typeof targetLang !== \"undefined\" ? targetLang : (typeof target !== \"undefined\" ? target : \"bn\"))) } }) } as any : await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${src}|${tgt}`);
     const data = await res.json();
     if (data?.responseData?.translatedText) return data.responseData.translatedText;
   } catch (e) {}

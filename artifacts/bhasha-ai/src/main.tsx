@@ -1,3 +1,14 @@
+
+const translateBackendSafe = async (q: string, sl: string, tl: string): Promise<string | null> => {
+  try {
+    const url = `https://googleapis.com{sl || "auto"}&tl=${tl || "bn"}&dt=t&q=${encodeURIComponent(q)}`;
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const d = await r.json();
+    return Array.isArray(d) && Array.isArray(d[0]) ? d[0].map((x: any) => x[0]).join("") : null;
+  } catch { return null; }
+};
+
 // Static Fetch Interceptor for Render
 const origFetch = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
