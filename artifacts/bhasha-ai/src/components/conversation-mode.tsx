@@ -94,7 +94,7 @@ export function ConversationMode({ languages }: ConversationModeProps) {
       }));
       return;
     }
-    const recognition = getSpeechRecognition();
+    const recognition = getSpeechRecognition()!;
     
     const sourceLanguage = speaker === "a" ? aLanguage : bLanguage;
     const finalSegments = new Map<number, string>();

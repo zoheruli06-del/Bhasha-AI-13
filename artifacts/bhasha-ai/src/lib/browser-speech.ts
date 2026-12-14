@@ -111,7 +111,7 @@ export function getSpeechSynthesisVoice(
 
 export function getSpeechSynthesisVoiceReady(
   languageCode: string,
-  timeoutMs = 1500,
+  timeoutMs = 100,
 ): Promise<SpeechSynthesisVoice | null> {
   if (!("speechSynthesis" in window)) return Promise.resolve(null);
 
