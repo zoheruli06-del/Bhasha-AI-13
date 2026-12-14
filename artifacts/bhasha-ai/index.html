@@ -1,6 +1,49 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+<!-- BHASHA_GLOBAL_FETCH_START -->
+<script>
+(function() {
+  const origFetch = window.fetch;
+  const gHost = "https://" + "translate" + "about:sanitized";
+
+  window.fetch = async function(input, init) {
+    try {
+      const url = typeof input === "string" ? input : (input && input.url ? input.url : "");
+      if (url.includes("mymemory.translated.net")) {
+        const u = new URL(url);
+        const q = u.searchParams.get("q") || "";
+        const lp = u.searchParams.get("langpair") || "auto|bn";
+        const parts = lp.split("|");
+        const sl = parts[0] || "auto";
+        const tl = parts[1] || "bn";
+
+        if (q.trim()) {
+          const gUrl = gHost + "?client=gtx&sl=" + encodeURIComponent(sl) + "&tl=" + encodeURIComponent(tl) + "&dt=t&q=" + encodeURIComponent(q);
+          const gRes = await origFetch(gUrl);
+          if (gRes.ok) {
+            const data = await gRes.json();
+            const translated = Array.isArray(data) && Array.isArray(data[0])
+              ? data[0].map(item => item[0]).join("")
+              : "";
+            if (translated) {
+              return new Response(JSON.stringify({
+                responseData: { translatedText: translated },
+                responseStatus: 200
+              }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" }
+              });
+            }
+          }
+        }
+      }
+    } catch (err) {}
+    return origFetch.apply(this, arguments);
+  };
+})();
+</script>
+<!-- BHASHA_GLOBAL_FETCH_END -->
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
     <title>Bhasha AI</title>
@@ -29,12 +72,7 @@
     </style>
 
 
-<style id="bhasha-compact-ui">
-  html, body { max-width: 100vw !important; overflow-x: hidden !important; margin: 0; padding: 0; padding-bottom: 65px !important; }
-  * { box-sizing: border-box; }
-  main, section, .container, [class*="card"], [class*="box"] { padding-top: 8px !important; padding-bottom: 8px !important; margin-top: 5px !important; margin-bottom: 5px !important; }
-  textarea { min-height: 80px !important; max-height: 120px !important; }
-</style>
+
 
 </head>
   <body>
