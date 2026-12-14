@@ -172,7 +172,7 @@ export async function extractTextFromImageSource(
       user_defined_dpi: "300",
     });
     const image = await prepareOcrImage(source);
-    const result = await worker.recognize(await safePreprocessImage(await) preprocessImage(image));
+    const result = await worker.recognize(await safePreprocessImage(image));
     return {
       text: cleanOcrText(result.data.text),
       confidence: Number.isFinite(result.data.confidence)
