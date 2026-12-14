@@ -27,20 +27,20 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (url.includes("/api/languages")) {
     return new Response(JSON.stringify({
       languages: [
-        { code: "bn", name: "Bengali", nativeName: "বাংলা", direction: "ltr" },
-        { code: "en", name: "English", nativeName: "English", direction: "ltr" },
-        { code: "hi", name: "Hindi", nativeName: "हिन्दी", direction: "ltr" },
-        { code: "ar", name: "Arabic", nativeName: "العربية", direction: "rtl" },
-        { code: "es", name: "Spanish", nativeName: "Español", direction: "ltr" },
-        { code: "fr", name: "French", nativeName: "Français", direction: "ltr" },
-        { code: "de", name: "German", nativeName: "Deutsch", direction: "ltr" },
-        { code: "ja", name: "Japanese", nativeName: "日本語", direction: "ltr" },
-        { code: "ko", name: "Korean", nativeName: "한국어", direction: "ltr" },
-        { code: "zh", name: "Chinese", nativeName: "中文", direction: "ltr" },
-        { code: "ru", name: "Russian", nativeName: "Русский", direction: "ltr" },
-        { code: "pt", name: "Portuguese", nativeName: "Português", direction: "ltr" },
-        { code: "ur", name: "Urdu", nativeName: "اردو", direction: "rtl" }
-      ]
+  { code: "bn", name: "Bengali", nativeName: "বাংলা", direction: "ltr" },
+  { code: "en", name: "English", nativeName: "English", direction: "ltr" },
+  { code: "hi", name: "Hindi", nativeName: "हिन्दी", direction: "ltr" },
+  { code: "ar", name: "Arabic", nativeName: "العربية", direction: "rtl" },
+  { code: "es", name: "Spanish", nativeName: "Español", direction: "ltr" },
+  { code: "fr", name: "French", nativeName: "Français", direction: "ltr" },
+  { code: "de", name: "German", nativeName: "Deutsch", direction: "ltr" },
+  { code: "ja", name: "Japanese", nativeName: "日本語", direction: "ltr" },
+  { code: "ko", name: "Korean", nativeName: "한국어", direction: "ltr" },
+  { code: "zh", name: "Chinese", nativeName: "中文", direction: "ltr" },
+  { code: "ru", name: "Russian", nativeName: "Русский", direction: "ltr" },
+  { code: "pt", name: "Portuguese", nativeName: "Português", direction: "ltr" },
+  { code: "ur", name: "Urdu", nativeName: "اردو", direction: "rtl" }
+]
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   }
   return origFetch(input, init);

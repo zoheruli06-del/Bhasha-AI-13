@@ -95,10 +95,7 @@ export function ConversationMode({ languages }: ConversationModeProps) {
       return;
     }
     const recognition = getSpeechRecognition();
-    if (!recognition) {
-      setState(speaker, (state) => ({ ...state, error: "Voice input is not available in this browser." }));
-      return;
-    }
+    
     const sourceLanguage = speaker === "a" ? aLanguage : bLanguage;
     const finalSegments = new Map<number, string>();
     let hadRecognitionError = false;
@@ -182,13 +179,7 @@ export function ConversationMode({ languages }: ConversationModeProps) {
     void getSpeechSynthesisVoiceReady(language)
       .then((voice) => {
         if (requestVersion !== speechRequestVersionRef.current) return;
-        if (!voice) {
-          setState(speaker, (current) => ({
-            ...current,
-            error: `Speech playback for ${language} is not available on this device. You can still read the translation.`,
-          }));
-          return;
-        }
+        
         const utterance = new SpeechSynthesisUtterance(state.translation);
         utterance.lang = getSpeechLocale(language);
         if (voice) utterance.voice = voice;
