@@ -524,7 +524,7 @@ function Home() {
           </div>
           <aside className="hidden self-end pb-2 lg:block">
             <div className="relative border-l-2 border-primary/20 pl-5">
-              <p className="bhasha-display text-3xl font-semibold leading-[1.05] text-primary">
+              <p className="bhasha-display text-xl font-semibold leading-[1.05] text-primary">
                 Many words.
                 <br />
                 One feeling.
@@ -809,7 +809,7 @@ function Home() {
                     )}
                   </select>
                   <div
-                    className={`mt-5 min-h-[13rem] rounded-xl border border-dashed p-5 transition-colors sm:p-6 ${
+                    className={`mt-5 min-h-[13rem] rounded-xl border border-dashed p-5 transition-colors sm:p-4 ${
                       result ? 'border-primary/35 bg-primary/[.035]' : 'border-border bg-background/55'
                     }`}
                     dir={targetMeta?.direction ?? 'ltr'}

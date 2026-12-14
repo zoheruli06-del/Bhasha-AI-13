@@ -293,7 +293,7 @@ async function requestProviderTranslation(
     throw new Error(`Provider HTTP ${response.status}`);
   }
 
-  const payload: unknown = await response.json();
+  const payload: unknown = await response.text().then(__raw => { if (!__raw || !__raw.trim()) return {}; try { return JSON.parse(__raw); } catch { return { error: "Invalid server response", raw: __raw.slice(0, 100) }; } });
   const providerPayload =
     typeof payload === "object" && payload !== null
       ? (payload as Record<string, unknown>)

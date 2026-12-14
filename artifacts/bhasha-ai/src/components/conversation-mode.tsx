@@ -198,7 +198,10 @@ export function ConversationMode({ languages }: ConversationModeProps) {
           }
         };
         window.speechSynthesis.cancel();
+      setTimeout(() => {
+        window.speechSynthesis.resume();
         window.speechSynthesis.speak(utterance);
+      }, 80);
       })
       .catch(() => {
         if (requestVersion === speechRequestVersionRef.current) {
