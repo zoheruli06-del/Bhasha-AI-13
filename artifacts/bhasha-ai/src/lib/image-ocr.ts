@@ -1,3 +1,41 @@
+const safePreprocessImage = async (input: any): Promise<any> => {
+  try {
+    if (!input) return input;
+    if (typeof HTMLCanvasElement !== "undefined" && input instanceof HTMLCanvasElement) return input;
+    if (typeof HTMLImageElement !== "undefined" && input instanceof HTMLImageElement) return input;
+    let src = "";
+    let revoke = false;
+    if (typeof input === "string") {
+      src = input;
+    } else if (typeof Blob !== "undefined" && input instanceof Blob) {
+      src = URL.createObjectURL(input);
+      revoke = true;
+    } else {
+      return input;
+    }
+    return await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const scale = Math.max(1.5, 1400 / Math.max(img.width || 800, img.height || 800));
+        canvas.width = (img.width || 800) * scale;
+        canvas.height = (img.height || 800) * scale;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.filter = "grayscale(100%) contrast(150%) brightness(105%)";
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        }
+        if (revoke) URL.revokeObjectURL(src);
+        resolve(canvas.toDataURL("image/png"));
+      };
+      img.onerror = () => { if (revoke) URL.revokeObjectURL(src); resolve(src); };
+      img.src = src;
+    });
+  } catch (e) {
+    return input;
+  }
+};
+
 
 const preprocessImage = (file: File): Promise<string> => {
   return new Promise((resolve) => {
@@ -134,7 +172,7 @@ export async function extractTextFromImageSource(
       user_defined_dpi: "300",
     });
     const image = await prepareOcrImage(source);
-    const result = await worker.recognize(await preprocessImage(image));
+    const result = await worker.recognize(await safePreprocessImage(await) preprocessImage(image));
     return {
       text: cleanOcrText(result.data.text),
       confidence: Number.isFinite(result.data.confidence)

@@ -28,6 +28,14 @@
       * { box-sizing: border-box; }
     </style>
 
+
+<style id="bhasha-compact-ui">
+  html, body { max-width: 100vw !important; overflow-x: hidden !important; margin: 0; padding: 0; padding-bottom: 65px !important; }
+  * { box-sizing: border-box; }
+  main, section, .container, [class*="card"], [class*="box"] { padding-top: 8px !important; padding-bottom: 8px !important; margin-top: 5px !important; margin-bottom: 5px !important; }
+  textarea { min-height: 80px !important; max-height: 120px !important; }
+</style>
+
 </head>
   <body>
     <div id="root"></div>
@@ -44,6 +52,77 @@
   </div>
   <p style="font-size: 11px; color: #888;">© 2026 Bhasha AI. All rights reserved.</p>
 </footer>
+
+
+<div id="bhasha-action-bar" style="position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 99999; background: #1b5e4b; color: #fff; padding: 8px 12px; border-radius: 28px; display: flex; gap: 8px; align-items: center; box-shadow: 0 4px 16px rgba(0,0,0,0.3); font-size: 12px; white-space: nowrap;">
+  <button onclick="resetAndUploadNewPDF()" style="background: rgba(255,255,255,0.18); border: none; color: #fff; padding: 6px 10px; border-radius: 16px; cursor: pointer; font-weight: 600;">📄 নতুন PDF</button>
+  <button onclick="clearVoiceConversation()" style="background: rgba(255,255,255,0.18); border: none; color: #fff; padding: 6px 10px; border-radius: 16px; cursor: pointer; font-weight: 600;">🗑️ কথা মুছুন</button>
+  <button onclick="shareToWhatsAppOrMessenger()" style="background: #25D366; border: none; color: #fff; padding: 6px 12px; border-radius: 16px; cursor: pointer; font-weight: 700;">📤 শেয়ার (WA/FB)</button>
+</div>
+
+<footer style="text-align:center; padding: 18px 10px; font-size: 12px; color: #555; border-top: 1px solid #e5e2d9; margin-top: 20px; background: #f7f5ef;">
+  <p style="margin-bottom: 6px;"><strong>Bhasha AI</strong> - Smart Language Bridge</p>
+  <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; margin-bottom: 6px;">
+    <a href="#about" onclick="alert('Bhasha AI is an AI-powered multilingual translation platform.'); return false;" style="color:#1b5e4b; text-decoration:none;">About Us</a>
+    <span>|</span>
+    <a href="#privacy" onclick="alert('Privacy Policy: Voice and camera inputs are processed securely and never sold to third parties.'); return false;" style="color:#1b5e4b; text-decoration:none;">Privacy Policy</a>
+    <span>|</span>
+    <a href="#contact" onclick="alert('Contact Us: support@bhasha-ai.com'); return false;" style="color:#1b5e4b; text-decoration:none;">Contact Us</a>
+  </div>
+  <p style="font-size: 11px; color: #888;">© 2026 Bhasha AI. All rights reserved.</p>
+</footer>
+
+<script>
+  function resetAndUploadNewPDF() {
+    const fileInputs = Array.from(document.querySelectorAll("input[type=file]"));
+    const pdfInput = fileInputs.find(inp => (inp.accept && inp.accept.includes("pdf"))) || fileInputs[0];
+    if (pdfInput) {
+      pdfInput.value = "";
+      pdfInput.click();
+    } else {
+      alert("উপরের মেনু থেকে PDF বা Document অপশনটি সিলেক্ট করে নতুন ফাইল দিন।");
+    }
+  }
+
+  function clearVoiceConversation() {
+    const clearBtn = Array.from(document.querySelectorAll("button")).find(b => 
+      b.innerText && (b.innerText.toLowerCase().includes("clear") || b.innerText.includes("মুছুন") || b.innerText.includes("রিসেট"))
+    );
+    if (clearBtn) clearBtn.click();
+    const chatLists = document.querySelectorAll("[class*=message], [class*=chat], [class*=conversation], [class*=history]");
+    chatLists.forEach(box => {
+      if (box.tagName !== "BUTTON" && box.innerText.length > 0 && !box.querySelector("textarea")) box.innerHTML = "";
+    });
+    const ta = document.querySelector("textarea");
+    if (ta && ta.value) {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+      setter.call(ta, "");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    alert("✅ কথোপকথনের সব লেখা মুছে ফেলা হয়েছে!");
+  }
+
+  function shareToWhatsAppOrMessenger() {
+    let translatedText = "";
+    const resultArea = document.querySelector("[class*=result], [class*=output], [class*=translated], [class*=dashed]");
+    if (resultArea && !resultArea.innerText.includes("Your translation will appear here")) {
+      translatedText = resultArea.innerText.trim();
+    }
+    if (!translatedText) {
+      const ta = document.querySelector("textarea");
+      if (ta && ta.value.trim()) translatedText = ta.value.trim();
+    }
+    if (!translatedText) {
+      alert("⚠️ শেয়ার করার জন্য আগে কিছু অনুবাদ করুন!");
+      return;
+    }
+    if (navigator.share) {
+      navigator.share({ title: "Bhasha AI Translation", text: translatedText }).catch(() => {});
+    } else {
+      window.open("https://whatsapp.com" + encodeURIComponent(translatedText), "_blank");
+    }
+  }
+</script>
 
 </body>
 </html>

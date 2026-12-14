@@ -4,6 +4,8 @@ import type { TranslationLanguage } from "@workspace/api-client-react";
 import { translateText } from "@workspace/api-client-react";
 import { extractDocumentPages, type DocumentPage } from "@/lib/pdf-translation";
 
+const getSafeObjectURL = (obj: any): string => (typeof obj === "string" ? obj : (typeof Blob !== "undefined" && obj instanceof Blob ? URL.createObjectURL(obj) : ""));
+
 type DocumentTranslatorProps = {
   languages: TranslationLanguage[];
 };
@@ -222,7 +224,7 @@ export function DocumentTranslator({ languages }: DocumentTranslatorProps) {
       .map((page) => `--- Page ${page.pageNumber} ---\n${page.translatedText || "[No translated text available]"}`)
       .join("\n\n");
     if (!output.trim()) return;
-    const url = URL.createObjectURL(new Blob([output], { type: "text/plain;charset=utf-8" }));
+    const url = getSafeObjectURL(new Blob([output], { type: "text/plain;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = `${fileName.replace(/\.[^.]+$/u, "") || "bhasha-translation"}-translated.txt`;
