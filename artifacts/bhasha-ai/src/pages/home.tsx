@@ -313,17 +313,11 @@ function Home() {
     void getSpeechSynthesisVoiceReady(translation.targetLanguage)
       .then((targetVoice) => {
         if (requestVersion !== speechRequestVersionRef.current) return;
-        if (!targetVoice) {
-          setIsSpeaking(false);
-          setVoiceError(
-            `Text-to-speech for ${targetMeta?.name ?? translation.targetLanguage} is not available on this device. You can still read or copy the translation.`,
-          );
-          return;
-        }
+        // Allow default device TTS engine if specific voice object is null
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(translation.translatedText);
         utterance.lang = getSpeechLocale(translation.targetLanguage);
-        utterance.voice = targetVoice;
+        if (targetVoice) utterance.voice = targetVoice;
         utterance.onend = () => {
           if (requestVersion === speechRequestVersionRef.current) setIsSpeaking(false);
         };
