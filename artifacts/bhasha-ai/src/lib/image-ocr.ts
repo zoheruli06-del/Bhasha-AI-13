@@ -55,8 +55,9 @@ export async function extractTextFromImage(image: any, langHint?: string): Promi
 
     if (res.ok) {
       const data = await res.json();
-      const parsed = data?.ParsedResults?.[0]?.ParsedText?.trim();
+      let parsed = data?.ParsedResults?.[0]?.ParsedText?.trim();
       if (parsed) {
+        parsed = parsed.replace(/\[Note:[^\]]*\]/gi, "").replace(/\*\*/g, "").replace(/^#+\s*/gm, "").trim();
         return { text: parsed, confidence: 96 };
       }
     }
