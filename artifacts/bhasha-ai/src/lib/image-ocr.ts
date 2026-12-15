@@ -44,6 +44,7 @@ export async function extractTextFromImage(image: any, langHint?: string): Promi
     formData.append("base64Image", base64Img);
     formData.append("apikey", "helloworld");
     formData.append("OCREngine", "2");
+    formData.append("language", "ben");
     formData.append("scale", "true");
     formData.append("detectOrientation", "true");
 
