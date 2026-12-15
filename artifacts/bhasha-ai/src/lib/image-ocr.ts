@@ -73,3 +73,4 @@ export default extractTextFromImage;
 
 export const extractTextFromImageSource = extractTextFromImage;
 export const ocrReviewConfidence = (confidence: number) => confidence >= 70;
+export const maxImageBytes = 10 * 1024 * 1024;
