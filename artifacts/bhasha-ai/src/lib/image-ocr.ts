@@ -70,3 +70,6 @@ export async function extractTextFromImage(image: any, langHint?: string): Promi
 }
 
 export default extractTextFromImage;
+
+export const extractTextFromImageSource = extractTextFromImage;
+export const ocrReviewConfidence = (confidence: number) => confidence >= 70;
