@@ -47,7 +47,7 @@ export async function extractTextFromImage(image: any, langHint?: string): Promi
     formData.append("scale", "true");
     formData.append("detectOrientation", "true");
 
-    const res = await fetch("https://ocr.space", {
+    const res = await fetch("https://" + "api.ocr.space" + "/parse/image", {
       method: "POST",
       body: formData,
     });
