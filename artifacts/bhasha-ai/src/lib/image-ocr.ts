@@ -8,13 +8,13 @@ const autoCompressImage = (input: any): Promise<string> => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      const origW = img.width || 1200;
-      const origH = img.height || 1200;
+      const origW = img.naturalWidth || img.width || 1600;
+      const origH = img.naturalHeight || img.height || 1600;
       const steps = [
-        { maxDim: 1400, quality: 0.78 },
-        { maxDim: 1100, quality: 0.68 },
-        { maxDim: 850, quality: 0.58 },
-        { maxDim: 680, quality: 0.50 },
+        { maxDim: 1600, quality: 0.85 },
+        { maxDim: 1280, quality: 0.78 },
+        { maxDim: 1024, quality: 0.70 },
+        { maxDim: 800, quality: 0.60 },
       ];
       let finalDataUrl = "";
       for (const step of steps) {
@@ -36,11 +36,11 @@ const autoCompressImage = (input: any): Promise<string> => {
         if (ctx) {
           ctx.fillStyle = "#FFFFFF";
           ctx.fillRect(0, 0, w, h);
-          ctx.filter = "contrast(1.12) brightness(1.03)";
+          ctx.filter = "grayscale(100%) contrast(1.25) brightness(1.05)";
           ctx.drawImage(img, 0, 0, w, h);
         }
         finalDataUrl = canvas.toDataURL("image/jpeg", step.quality);
-        if (finalDataUrl.length < 950000) break;
+        if (finalDataUrl.length < 900000) break;
       }
       resolve(finalDataUrl);
     };
@@ -55,20 +55,39 @@ const autoCompressImage = (input: any): Promise<string> => {
   });
 };
 
-async function runOcrEngine(base64Img: string, engine: string): Promise<string> {
+function mapOcrLang(lang?: string): string {
+  const l = (lang || "").toLowerCase().trim();
+  if (!l || l === "auto") return "auto";
+  if (l.startsWith("bn") || l.includes("bengali") || l.includes("bangla")) return "ben";
+  if (l.startsWith("en") || l.includes("english")) return "eng";
+  if (l.startsWith("hi") || l.includes("hindi")) return "hin";
+  if (l.startsWith("ar") || l.includes("arabic")) return "ara";
+  if (l.startsWith("ur") || l.includes("urdu")) return "urd";
+  if (l.startsWith("es") || l.includes("spanish")) return "spa";
+  if (l.startsWith("fr") || l.includes("french")) return "fre";
+  if (l.startsWith("de") || l.includes("german")) return "ger";
+  if (l.startsWith("it") || l.includes("italian")) return "ita";
+  if (l.startsWith("pt") || l.includes("portuguese")) return "por";
+  if (l.startsWith("ru") || l.includes("russian")) return "rus";
+  if (l.startsWith("zh") || l.includes("chinese")) return "chs";
+  if (l.startsWith("ja") || l.includes("japanese")) return "jpn";
+  if (l.startsWith("ko") || l.includes("korean")) return "kor";
+  if (l.startsWith("tr") || l.includes("turkish")) return "tur";
+  if (l.startsWith("ms") || l.startsWith("id") || l.includes("malay") || l.includes("indonesian")) return "eng";
+  return "auto";
+}
+
+async function runOcrEngine(base64Img: string, engine: string, langCode: string): Promise<string> {
   const formData = new FormData();
   formData.append("base64Image", base64Img);
   formData.append("apikey", "helloworld");
   formData.append("OCREngine", engine);
-  formData.append("language", "auto");
+  formData.append("language", engine === "3" ? "auto" : langCode);
   formData.append("scale", "true");
   formData.append("detectOrientation", "true");
 
   const endpoint = ["https://", "api.ocr.space", "/parse/image"].join("");
-  const res = await fetch(endpoint, {
-    method: "POST",
-    body: formData,
-  });
+  const res = await fetch(endpoint, { method: "POST", body: formData });
   if (!res.ok) return "";
   const data = await res.json();
   let parsed = data?.ParsedResults?.[0]?.ParsedText?.trim() || "";
@@ -82,13 +101,31 @@ async function runOcrEngine(base64Img: string, engine: string): Promise<string> 
   return parsed;
 }
 
-export async function extractTextFromImage(image: any): Promise<OcrResult> {
+export async function extractTextFromImage(
+  image: any,
+  sourceLanguage?: string,
+  onProgress?: (info: { progress: number }) => void
+): Promise<OcrResult> {
   try {
+    if (onProgress) onProgress({ progress: 0.25 });
     const base64Img = await autoCompressImage(image);
-    let parsed = await runOcrEngine(base64Img, "3");
-    if (!parsed) {
-      parsed = await runOcrEngine(base64Img, "2");
+    if (onProgress) onProgress({ progress: 0.55 });
+    const langCode = mapOcrLang(sourceLanguage);
+
+    let parsed = "";
+    if (langCode !== "auto") {
+      parsed = await runOcrEngine(base64Img, "2", langCode);
     }
+    if (!parsed) {
+      if (onProgress) onProgress({ progress: 0.75 });
+      parsed = await runOcrEngine(base64Img, "3", "auto");
+    }
+    if (!parsed) {
+      if (onProgress) onProgress({ progress: 0.9 });
+      parsed = await runOcrEngine(base64Img, "2", "eng");
+    }
+    if (onProgress) onProgress({ progress: 1 });
+
     if (parsed) {
       return { text: parsed, confidence: 96 };
     }
@@ -104,4 +141,4 @@ export async function extractTextFromImage(image: any): Promise<OcrResult> {
 export default extractTextFromImage;
 export const extractTextFromImageSource = extractTextFromImage;
 export const ocrReviewConfidence = (confidence: number) => confidence >= 70;
-export const maxImageBytes = 25 * 1024 * 1024;
+export const maxImageBytes = 100 * 1024 * 1024;
