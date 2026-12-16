@@ -1,0 +1,17 @@
+{
+  "name": "Bhasha AI - Language Bridge",
+  "short_name": "Bhasha AI",
+  "description": "Smart voice, text, and camera translation app",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f5ef",
+  "theme_color": "#1b5e4b",
+  "icons": [
+    {
+      "src": "https://flaticon.com",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
