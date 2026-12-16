@@ -57,7 +57,7 @@ const autoCompressImage = (input: any): Promise<string> => {
 
 function mapOcrLang(lang?: string): string {
   const l = (lang || "").toLowerCase().trim();
-  if (!l || l === "auto") return "auto";
+  if (!l || l === "auto") return "eng";
   if (l.startsWith("bn") || l.includes("bengali") || l.includes("bangla")) return "ben";
   if (l.startsWith("en") || l.includes("english")) return "eng";
   if (l.startsWith("hi") || l.includes("hindi")) return "hin";
@@ -74,7 +74,7 @@ function mapOcrLang(lang?: string): string {
   if (l.startsWith("ko") || l.includes("korean")) return "kor";
   if (l.startsWith("tr") || l.includes("turkish")) return "tur";
   if (l.startsWith("ms") || l.startsWith("id") || l.includes("malay") || l.includes("indonesian")) return "eng";
-  return "auto";
+  return "eng";
 }
 
 async function runOcrEngine(base64Img: string, engine: string, langCode: string): Promise<string> {
@@ -82,7 +82,7 @@ async function runOcrEngine(base64Img: string, engine: string, langCode: string)
   formData.append("base64Image", base64Img);
   formData.append("apikey", "helloworld");
   formData.append("OCREngine", engine);
-  formData.append("language", engine === "3" ? "auto" : langCode);
+  formData.append("language", langCode);
   formData.append("scale", "true");
   formData.append("detectOrientation", "true");
 
@@ -112,17 +112,15 @@ export async function extractTextFromImage(
     if (onProgress) onProgress({ progress: 0.55 });
     const langCode = mapOcrLang(sourceLanguage);
 
-    let parsed = "";
-    if (langCode !== "auto") {
-      parsed = await runOcrEngine(base64Img, "2", langCode);
-    }
+    // Engine 1 supports Bengali (ben), Arabic (ara), Urdu (urd) accurately
+    // Engine 2 supports Latin, Hindi, CJK, Cyrillic languages accurately
+    const primaryEngine = ["ben", "ara", "urd"].includes(langCode) ? "1" : "2";
+    const fallbackEngine = primaryEngine === "1" ? "2" : "1";
+
+    let parsed = await runOcrEngine(base64Img, primaryEngine, langCode);
     if (!parsed) {
-      if (onProgress) onProgress({ progress: 0.75 });
-      parsed = await runOcrEngine(base64Img, "3", "auto");
-    }
-    if (!parsed) {
-      if (onProgress) onProgress({ progress: 0.9 });
-      parsed = await runOcrEngine(base64Img, "2", "eng");
+      if (onProgress) onProgress({ progress: 0.8 });
+      parsed = await runOcrEngine(base64Img, fallbackEngine, langCode);
     }
     if (onProgress) onProgress({ progress: 1 });
 
