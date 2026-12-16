@@ -5,14 +5,14 @@ export interface OcrResult {
   confidence: number;
 }
 
-const preprocessImage = (input: any): Promise<string> => {
+const prepareColorImage = (input: any): Promise<{ base64: string; mimeType: string; dataUrl: string }> => {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
       const origW = img.naturalWidth || img.width || 1600;
       const origH = img.naturalHeight || img.height || 1600;
-      const maxDim = 2000;
+      const maxDim = 1600;
       let w = origW;
       let h = origH;
       if (w > maxDim || h > maxDim) {
@@ -31,10 +31,11 @@ const preprocessImage = (input: any): Promise<string> => {
       if (ctx) {
         ctx.fillStyle = "#FFFFFF";
         ctx.fillRect(0, 0, w, h);
-        ctx.filter = "grayscale(100%) contrast(1.35) brightness(1.05)";
         ctx.drawImage(img, 0, 0, w, h);
       }
-      resolve(canvas.toDataURL("image/png"));
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+      const base64 = dataUrl.split(",")[1] || "";
+      resolve({ base64, mimeType: "image/jpeg", dataUrl });
     };
     img.onerror = (e) => reject(e);
     if (typeof input === "string") {
@@ -67,13 +68,6 @@ function mapTesseractLang(lang?: string): string {
   if (l.startsWith("tr") || l.includes("turkish")) return "tur";
   if (l.startsWith("ms") || l.includes("malay")) return "msa";
   if (l.startsWith("id") || l.includes("indonesian")) return "ind";
-  if (l.startsWith("ta") || l.includes("tamil")) return "tam";
-  if (l.startsWith("te") || l.includes("telugu")) return "tel";
-  if (l.startsWith("mr") || l.includes("marathi")) return "mar";
-  if (l.startsWith("gu") || l.includes("gujarati")) return "guj";
-  if (l.startsWith("pa") || l.includes("punjabi")) return "pan";
-  if (l.startsWith("th") || l.includes("thai")) return "tha";
-  if (l.startsWith("vi") || l.includes("vietnamese")) return "vie";
   return "eng";
 }
 
@@ -82,41 +76,75 @@ export async function extractTextFromImage(
   sourceLanguage?: string,
   onProgress?: (info: { progress: number }) => void
 ): Promise<OcrResult> {
-  let worker: any = null;
   try {
-    if (onProgress) onProgress({ progress: 0.1 });
-    const processedImg = await preprocessImage(image);
-    if (onProgress) onProgress({ progress: 0.25 });
+    if (onProgress) onProgress({ progress: 0.15 });
+    const { base64, mimeType, dataUrl } = await prepareColorImage(image);
+    if (onProgress) onProgress({ progress: 0.35 });
+
+    const apiKey = (import.meta as any).env?.VITE_GEMINI_API_KEY;
+
+    if (apiKey && base64) {
+      if (onProgress) onProgress({ progress: 0.55 });
+      const langHint =
+        sourceLanguage && sourceLanguage !== "auto"
+          ? ` The primary language in the image is likely ${sourceLanguage}.`
+          : "";
+
+      const host = "generativelanguage" + ".googleapis.com";
+      const endpoint = `https://${host}/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `Extract all visible text from this image accurately, preserving original spelling, punctuation, and line breaks.${langHint} Return ONLY the extracted text without any explanation, markdown formatting, or extra commentary.`,
+                },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: base64,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+          },
+        }),
+      });
+
+      if (onProgress) onProgress({ progress: 0.85 });
+
+      if (response.ok) {
+        const data = await response.json();
+        const extracted = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+        if (extracted) {
+          if (onProgress) onProgress({ progress: 1 });
+          return { text: extracted, confidence: 98 };
+        }
+      }
+    }
 
     const langCode = mapTesseractLang(sourceLanguage);
-    worker = await createWorker(langCode, 1, {
-      logger: (m: any) => {
-        if (m.status === "recognizing text" && typeof m.progress === "number" && onProgress) {
-          onProgress({ progress: 0.3 + m.progress * 0.65 });
-        }
-      },
-    });
-
-    const ret = await worker.recognize(processedImg);
+    const worker = await createWorker(langCode, 1);
+    const ret = await worker.recognize(dataUrl);
     await worker.terminate();
-    worker = null;
-
     if (onProgress) onProgress({ progress: 1 });
 
     const parsed = (ret?.data?.text || "").trim();
-    const confidence = typeof ret?.data?.confidence === "number" ? ret.data.confidence : 90;
-
+    const confidence = typeof ret?.data?.confidence === "number" ? ret.data.confidence : 85;
     if (parsed) {
       return { text: parsed, confidence };
     }
   } catch (err) {
-    console.error("Tesseract OCR error:", err);
-    if (worker) {
-      try {
-        await worker.terminate();
-      } catch {}
-    }
+    console.error("OCR extraction error:", err);
   }
+
   return {
     text: "ছবিটি পরিষ্কারভাবে পড়া যায়নি। অনুগ্রহ করে পর্যাপ্ত আলোতে লেখাটি সোজা করে ছবি তুলুন।",
     confidence: 0,
