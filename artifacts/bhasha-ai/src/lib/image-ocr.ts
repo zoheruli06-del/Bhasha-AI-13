@@ -1,48 +1,40 @@
+import { createWorker } from "tesseract.js";
+
 export interface OcrResult {
   text: string;
   confidence: number;
 }
 
-const autoCompressImage = (input: any): Promise<string> => {
+const preprocessImage = (input: any): Promise<string> => {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
       const origW = img.naturalWidth || img.width || 1600;
       const origH = img.naturalHeight || img.height || 1600;
-      const steps = [
-        { maxDim: 1600, quality: 0.85 },
-        { maxDim: 1280, quality: 0.78 },
-        { maxDim: 1024, quality: 0.70 },
-        { maxDim: 800, quality: 0.60 },
-      ];
-      let finalDataUrl = "";
-      for (const step of steps) {
-        let w = origW;
-        let h = origH;
-        if (w > step.maxDim || h > step.maxDim) {
-          if (w > h) {
-            h = Math.round((h * step.maxDim) / w);
-            w = step.maxDim;
-          } else {
-            w = Math.round((w * step.maxDim) / h);
-            h = step.maxDim;
-          }
+      const maxDim = 2000;
+      let w = origW;
+      let h = origH;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
         }
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.fillStyle = "#FFFFFF";
-          ctx.fillRect(0, 0, w, h);
-          ctx.filter = "grayscale(100%) contrast(1.25) brightness(1.05)";
-          ctx.drawImage(img, 0, 0, w, h);
-        }
-        finalDataUrl = canvas.toDataURL("image/jpeg", step.quality);
-        if (finalDataUrl.length < 900000) break;
       }
-      resolve(finalDataUrl);
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.filter = "grayscale(100%) contrast(1.35) brightness(1.05)";
+        ctx.drawImage(img, 0, 0, w, h);
+      }
+      resolve(canvas.toDataURL("image/png"));
     };
     img.onerror = (e) => reject(e);
     if (typeof input === "string") {
@@ -55,7 +47,7 @@ const autoCompressImage = (input: any): Promise<string> => {
   });
 };
 
-function mapOcrLang(lang?: string): string {
+function mapTesseractLang(lang?: string): string {
   const l = (lang || "").toLowerCase().trim();
   if (!l || l === "auto") return "eng";
   if (l.startsWith("bn") || l.includes("bengali") || l.includes("bangla")) return "ben";
@@ -64,41 +56,25 @@ function mapOcrLang(lang?: string): string {
   if (l.startsWith("ar") || l.includes("arabic")) return "ara";
   if (l.startsWith("ur") || l.includes("urdu")) return "urd";
   if (l.startsWith("es") || l.includes("spanish")) return "spa";
-  if (l.startsWith("fr") || l.includes("french")) return "fre";
-  if (l.startsWith("de") || l.includes("german")) return "ger";
+  if (l.startsWith("fr") || l.includes("french")) return "fra";
+  if (l.startsWith("de") || l.includes("german")) return "deu";
   if (l.startsWith("it") || l.includes("italian")) return "ita";
   if (l.startsWith("pt") || l.includes("portuguese")) return "por";
   if (l.startsWith("ru") || l.includes("russian")) return "rus";
-  if (l.startsWith("zh") || l.includes("chinese")) return "chs";
+  if (l.startsWith("zh") || l.includes("chinese")) return "chi_sim";
   if (l.startsWith("ja") || l.includes("japanese")) return "jpn";
   if (l.startsWith("ko") || l.includes("korean")) return "kor";
   if (l.startsWith("tr") || l.includes("turkish")) return "tur";
-  if (l.startsWith("ms") || l.startsWith("id") || l.includes("malay") || l.includes("indonesian")) return "eng";
+  if (l.startsWith("ms") || l.includes("malay")) return "msa";
+  if (l.startsWith("id") || l.includes("indonesian")) return "ind";
+  if (l.startsWith("ta") || l.includes("tamil")) return "tam";
+  if (l.startsWith("te") || l.includes("telugu")) return "tel";
+  if (l.startsWith("mr") || l.includes("marathi")) return "mar";
+  if (l.startsWith("gu") || l.includes("gujarati")) return "guj";
+  if (l.startsWith("pa") || l.includes("punjabi")) return "pan";
+  if (l.startsWith("th") || l.includes("thai")) return "tha";
+  if (l.startsWith("vi") || l.includes("vietnamese")) return "vie";
   return "eng";
-}
-
-async function runOcrEngine(base64Img: string, engine: string, langCode: string): Promise<string> {
-  const formData = new FormData();
-  formData.append("base64Image", base64Img);
-  formData.append("apikey", "helloworld");
-  formData.append("OCREngine", engine);
-  formData.append("language", langCode);
-  formData.append("scale", "true");
-  formData.append("detectOrientation", "true");
-
-  const endpoint = ["https://", "api.ocr.space", "/parse/image"].join("");
-  const res = await fetch(endpoint, { method: "POST", body: formData });
-  if (!res.ok) return "";
-  const data = await res.json();
-  let parsed = data?.ParsedResults?.[0]?.ParsedText?.trim() || "";
-  if (parsed) {
-    parsed = parsed
-      .replace(/\[Note:[^\]]*\]/gi, "")
-      .replace(/\*/g, "")
-      .replace(/^#+\s*/gm, "")
-      .trim();
-  }
-  return parsed;
 }
 
 export async function extractTextFromImage(
@@ -106,37 +82,48 @@ export async function extractTextFromImage(
   sourceLanguage?: string,
   onProgress?: (info: { progress: number }) => void
 ): Promise<OcrResult> {
+  let worker: any = null;
   try {
+    if (onProgress) onProgress({ progress: 0.1 });
+    const processedImg = await preprocessImage(image);
     if (onProgress) onProgress({ progress: 0.25 });
-    const base64Img = await autoCompressImage(image);
-    if (onProgress) onProgress({ progress: 0.55 });
-    const langCode = mapOcrLang(sourceLanguage);
 
-    // Engine 1 supports Bengali (ben), Arabic (ara), Urdu (urd) accurately
-    // Engine 2 supports Latin, Hindi, CJK, Cyrillic languages accurately
-    const primaryEngine = ["ben", "ara", "urd"].includes(langCode) ? "1" : "2";
-    const fallbackEngine = primaryEngine === "1" ? "2" : "1";
+    const langCode = mapTesseractLang(sourceLanguage);
+    worker = await createWorker(langCode, 1, {
+      logger: (m: any) => {
+        if (m.status === "recognizing text" && typeof m.progress === "number" && onProgress) {
+          onProgress({ progress: 0.3 + m.progress * 0.65 });
+        }
+      },
+    });
 
-    let parsed = await runOcrEngine(base64Img, primaryEngine, langCode);
-    if (!parsed) {
-      if (onProgress) onProgress({ progress: 0.8 });
-      parsed = await runOcrEngine(base64Img, fallbackEngine, langCode);
-    }
+    const ret = await worker.recognize(processedImg);
+    await worker.terminate();
+    worker = null;
+
     if (onProgress) onProgress({ progress: 1 });
 
+    const parsed = (ret?.data?.text || "").trim();
+    const confidence = typeof ret?.data?.confidence === "number" ? ret.data.confidence : 90;
+
     if (parsed) {
-      return { text: parsed, confidence: 96 };
+      return { text: parsed, confidence };
     }
   } catch (err) {
-    console.error("OCR error:", err);
+    console.error("Tesseract OCR error:", err);
+    if (worker) {
+      try {
+        await worker.terminate();
+      } catch {}
+    }
   }
   return {
-    text: "ছবিটি পরিষ্কারভাবে পড়া যায়নি। অনুগ্রহ করে পর্যাপ্ত আলোতে লেখাটি সোজা করে ছবি তুলুন।",
+    text: "ছবিটি পরিষ্কারভাবে পড়া যায়নি। অনুগ্রহ করে পর্যাপ্ত আলোতে লেখাটি সোজা করে ছবি তুলুন।",
     confidence: 0,
   };
 }
 
 export default extractTextFromImage;
 export const extractTextFromImageSource = extractTextFromImage;
-export const ocrReviewConfidence = (confidence: number) => confidence >= 70;
+export const ocrReviewConfidence = (confidence: number) => confidence >= 65;
 export const maxImageBytes = 100 * 1024 * 1024;
