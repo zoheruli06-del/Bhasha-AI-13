@@ -71,7 +71,7 @@ export async function extractTextFromImage(
         : "";
 
     const host = "generativelanguage" + ".googleapis.com";
-    const endpoint = `https://${host}/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const endpoint = `https://${host}/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const response = await fetch(endpoint, {
       method: "POST",
